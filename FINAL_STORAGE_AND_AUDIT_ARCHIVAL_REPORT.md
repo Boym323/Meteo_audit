@@ -6,14 +6,14 @@
 
 | Measure | Before | After | Result |
 |---|---:|---:|---|
-| Root filesystem | ZFS subvolume, 14 GiB, `df -h` 9.7 GiB used / 4.4 GiB free | same rounded display; `df -B1` shows about 193.5 MiB lower usage before new journal writes | Real, modest space recovery; rounded `df -h` concealed it |
+| Root filesystem | ZFS subvolume, 14 GiB, `df -h` 9.7 GiB used / 4.4 GiB free | 9.2 GiB used / 4.9 GiB free | Approximately 0.5 GiB net recovery after delayed block-accounting update; rounded values are approximate |
 | Journal | 332.1 MiB | 138.6 MiB | 193.5 MiB vacuumed; 30-day/150-MB limit configured |
 | npm cache | 194,516,490 logical bytes | 63 KiB | npm's cache cleaner completed |
 | pip cache | 67,776,769 logical bytes | absent | Removed directly; pip was not installed |
 | Codex plugin staging tree | 84,097,394 logical / 79,689,728 allocated bytes | 1.5 KiB `.tmp` remains | Temporary mirror removed; active plugins retained |
-| Total selected cleanup candidates | ~330 MiB logical caches/staging plus 193.5 MiB journal | — | `df` net relief ~193.5 MiB; ZFS compression/deduplication means logical and physical freed bytes differ |
+| Total selected cleanup candidates | ~330 MiB logical caches/staging plus 193.5 MiB archived journal | — | `df -h` now reports about 0.5 GiB net relief; exact physical delta unavailable because a byte-precise pre-cleanup baseline and ZFS host properties were not captured |
 
-`df -h` uses coarse rounding (0.1 GiB here), so a ~0.19 GiB reduction can look unchanged. The journal made fresh writes during verification. `lsof +L1` found no open deleted files. The root filesystem is ZFS-backed and its mount advertises `noatime`; `zfs` is unavailable in the unprivileged LXC, so snapshot retention, dataset compression, quota/refquota and host-side pool allocation cannot be measured here. APT cache had only 66 KiB; its prior cleanup was too small to move rounded `df`. Current NPM/PIP cleanup should be checked with `du`, while `df` reflects ZFS dataset accounting and possible snapshot-held blocks.
+`df -h` uses coarse rounding (0.1 GiB); after cleanup early measurements initially appeared unchanged, then later showed 9.2/4.9 GiB, consistent with delayed block accounting/reclamation. This is about 0.5 GiB net by rounded figures, not an exact byte delta because a byte-precise pre-cleanup baseline was not captured. The journal made fresh writes during verification. `lsof +L1` found no open deleted files. The root filesystem is ZFS-backed and its mount advertises `noatime`; `zfs` is unavailable in the unprivileged LXC, so snapshot retention, dataset compression, quota/refquota and host-side pool allocation cannot be measured here. APT cache had only 66 KiB; its prior cleanup was too small to move rounded `df`. Current NPM/PIP cleanup should be checked with `du`, while `df` reflects ZFS dataset accounting and possible snapshot-held blocks.
 
 ## Inventory and duplicate detection
 
@@ -53,7 +53,7 @@ Connection used `/root/meteo-loucka-ro.cnf` and every metadata/data query was in
 
 - `archive` 1,566,062 rows as estimated by `information_schema`; `reconstruction_changes` has 113,154 records by exact `COUNT(*)` (95,312 `applied`, 17,842 `reverted`) with original/new/source values, reason, state and timestamps; `reconstruction_candidates` has 365 exact rows; `reconstruction_batches` has 24 exact rows (20 pending, 4 cancelled).
 - Humidity April 2022 table: 3,743 records; rain July 2021 audit/QC/reconstruction and backups remain separate.
-- Pressure V3: `pressure_reconstruction` and staging table each contain 1,610,748 estimated rows; status groups preserve `ESTIMATED_UNAPPROVED`, `ESTIMATED_UNAPPROVED_CHMI_REFERENCE`, `ESTIMATED_UNAPPROVED_HOURLY_ERA5`, `PROTECTED_Q1_2018`, `UNRESOLVED` and `UNRESOLVED_SUPERSEDED_VALUE_REJECTED`. Q1 protected marker was present for 18,523 rows. One import-audit row contains release ID, source SHA-256, row count and approval state. No approval was inferred.
+- Pressure V3: exact `COUNT(*)` is 1,697,621 in both `pressure_reconstruction` and `pressure_reconstruction_stage_v1`, from timestamp 1,238,345,100 through 1,795,513,500. Status groups preserve `ESTIMATED_UNAPPROVED`, `ESTIMATED_UNAPPROVED_CHMI_REFERENCE`, `ESTIMATED_UNAPPROVED_HOURLY_ERA5`, `PROTECTED_Q1_2018`, `UNRESOLVED` and `UNRESOLVED_SUPERSEDED_VALUE_REJECTED`. Q1 protected marker was present for 18,523 rows. There were 150,942 archive reconstruction `ESTIMATED_UNAPPROVED` values and 1 import-audit row containing release ID, source SHA-256, row count and approval state. No approval was inferred.
 - `archive_sync_audit`, cursor and verification tables retain insert-only GW3000 source/postimage audit data. No audit-only data was inserted by this task.
 - Final migration summary dated 2026-11-17 records 92,664 operations: 298 already applied and 92,366 quarantined, including estimated, protected, disputed or unresolved semantics. This full decision manifest is not proven to be fully represented in DB. Import requires a new dedicated schema/table proposal, exact source contract, privileges review, validation plan and rollback approval; none was run.
 - Statistical readiness is in structured JSON/CSV locally. Reports note unresolved provenance and estimates that prevent publication readiness. No values were approved or published.
@@ -74,6 +74,7 @@ Read-only validation:
 
 - `deploy/lxc/site-readiness-audit.sh`: PASS with no critical local blocker. It matched local/public deployment at `67e5a02`; local and public health APIs returned 200; archive/live/GW3000/camera/CHMI source freshness was healthy; enabled timers, FFmpeg, MP4, disk/memory and port exposure were checked.
 - `deploy/lxc/preview-operations-check.sh`: 0 FAIL, 1 WARN. Sync timer and nftables checks pass, local/repo/public SHA match. Actual post-reboot firewall persistence, remote MariaDB ACL and full backend rollback remain unverified.
+- Final local and public `/api/v1/readyz` returned `ready=true`, with API/archive/live/camera all `ok`. Ten relevant weather/ADS-B timers were listed; all four main services (API, RH preview, pressure preview, Nginx) active; `systemctl --failed` empty.
 - SQLite quick check passed; both ZIP tests passed; gzip CRC/read test passed; manifest duplicate SHA matched; no open deleted file was found.
 - No meteorological tests or recomputation were run, by design.
 
