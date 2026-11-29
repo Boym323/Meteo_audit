@@ -356,8 +356,7 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
             next_cursor = watermark
         cycle_id = hashlib.sha256(f"{SYNC_NAME}:{watermark}:{end}:{digest(source_rows)}:{uuid.uuid4()}".encode()).hexdigest()
         source_hash, conflict_hash = digest(source_rows), digest(conflicts)
-        fields = sorted(ARCHIVE_FIELDS)
-        insert_sql = f"INSERT INTO `{TARGET_SCHEMA}`.`archive` ({','.join(_qi(c) for c in fields)}) VALUES ({','.join(['%s']*len(fields))})"
+        insert_sql = f"CALL `{TARGET_SCHEMA}`.`gw3000_insert_split_v2`(%s)"
         # Re-lock and confirm cursor after planning; no old cursor is consulted.
         cur.execute(f"SELECT `watermark`,`last_cycle_id` FROM `{TARGET_SCHEMA}`.`{CURSOR}` WHERE `sync_name`=%s FOR UPDATE", (SYNC_NAME,))
         locked_cursor = cur.fetchone()
@@ -383,8 +382,9 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
                 if cur.rowcount != 1:
                     raise SyncError("conflict observation update mismatch")
         for row in batch:
-            vals = tuple(row[c] for c in fields)
-            cur.execute(insert_sql, vals)
+            cur.execute(insert_sql, (row["dateTime"],))
+            while cur.nextset():
+                pass
             rh = _row_hash(row)
             cur.execute(f"INSERT INTO `{TARGET_SCHEMA}`.`{AUDIT}` (`cycle_id`,`dateTime`,`source_row_sha256`,`row_json`,`created_utc`) VALUES (%s,%s,%s,%s,UTC_TIMESTAMP(6))",
                         (cycle_id,row["dateTime"],rh,canonical(row)))
