@@ -2,10 +2,11 @@
 
 These scripts are proposals, not executed migrations. Run only from an authorized DBA session after the stage-specific preconditions pass. Replace host/secret placeholders privately; never commit the rendered script. Confirm each new account name/host does not already exist; `CREATE USER` intentionally fails instead of silently reusing an account with unknown excess grants. No application identity receives `GRANT OPTION`.
 
-1. `01-audit-schema.sql`: validate exact DDL on an isolated MariaDB instance; inspect free tablespace, filesystem/quota, binlog/replica headroom and backup/restore. Expected data is about 1.85 million structured rows; SQL/JSON fields preserve source metadata, not binary source files.
+0. `00-readonly-preflight.sql`: record server version, table/column definitions, and existing audit-ledger footprint. In a private DBA session, inspect grants for the exact legacy identities. On the MariaDB host, run `df -B1 <datadir-filesystem>` and `df -i <datadir-filesystem>`; consult quota, binlog/replica and backup/restore headroom. INFORMATION_SCHEMA `DATA_FREE` is not filesystem free space. Retain this evidence privately.
+1. `01-audit-schema.sql`: validate exact DDL on an isolated MariaDB instance. Expected data is about 1.85 million structured rows; SQL/JSON fields preserve source metadata, not binary source files.
 2. `02-api-and-preview-grants.sql`: provision separate `SELECT` identities. API gets `archive` and the 45 existing `archive_day_*` tables. RH preview only reads `archive`. The pressure preview uses a file and gets no DB account.
 3. `03-sync-and-reconcile-grants.sql`: separate source reader, target insert-only sync writer, and read-only reconcile user. Existing sync cursor/audit/verifications are writable only as required. Never use a SELECT-only account for the approved reconstruction insert path.
-4. `04-audit-import-grants.sql`: importer gets source archive SELECT and SELECT/INSERT/UPDATE on the four isolated audit-evidence tables. Its code only updates an identical natural-key/hash row as a no-op; a hash mismatch aborts. It has no DELETE, DDL, or GRANT privilege.
+4. `04-audit-import-grants.sql`: importer gets only SELECT/INSERT/limited registry UPDATE on the four isolated audit-evidence tables. It has no DELETE, DDL, or GRANT privilege.
 5. After each principal is independently configured and verified, cut over one service at a time. Retain the old credential until a successful soak. Revoke its old grants only after enumerating every consumer and preserving exact private `SHOW GRANTS` for rollback.
 
 ## Required checks and rollback
