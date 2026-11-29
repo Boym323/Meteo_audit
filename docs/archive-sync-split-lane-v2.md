@@ -58,8 +58,17 @@ starting `gw3000-continuous-v2-`. The v2 conflict ledger and cycle table remain
 separate. Existing v1 audit rows are neither rewritten nor re-keyed. Before
 inserting an absent target timestamp, v2 checks whether any v1 audit already
 claims that timestamp; an orphaned legacy audit becomes a conflict, never a
-second audit for the same target timestamp. The MariaDB integration test runs
-the same batch/verification join used by the repository's audit summaries.
+second audit for the same target timestamp. A read-only review of the deployed
+v1.2 reconciliation tools confirmed the weekly job's unverified-batch join
+matches the `gw3000-continuous-%` prefix, which includes the v2 prefix. The
+full monthly reconciler reads all post-fence audit rows by timestamp, validates
+one audit per timestamp, checks row JSON/hash and target equality, then checks
+verification count, source hash, and target postimage. V2 emits those same
+fields and hash semantics. The MariaDB integration test exercises the same
+batch/verification join and checks no v2 batch is left unverified. Existing v1
+history remains unchanged. The v1 writer's unverified-batch guard also sees
+v2 batches; despite this metadata compatibility, v1 must be stopped at cutover
+so it does not compete with v2's insert policy.
 
 Both implementations use the shared session advisory lock
 `loucka_archive_insert_sync`. A lock test holds it as the v1 writer does and
@@ -151,6 +160,13 @@ an explicit owner-reviewed recovery plan. No automatic rollback deletes
 meteorological rows.
 
 ## DEV cutover / backlog recovery
+
+Read-only unit check on `zl-dev-frontendPocasi` during this review found
+`loucka-archive-sync.timer` enabled and active, while its oneshot service is
+currently failed closed with a conflict result. Do not enable v2 until the
+timer is explicitly stopped/disabled/masked, the old service is inactive, no
+v1 writer process remains, and the shared DB named lock is free. This review
+did not alter those live unit states.
 
 1. Obtain specific approval for the migration file, dedicated v2 account,
    versioned DEV deployment, and a maintenance window. This PR alone does not
