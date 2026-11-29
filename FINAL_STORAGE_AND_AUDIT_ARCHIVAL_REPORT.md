@@ -6,7 +6,7 @@
 
 | Measure | Before | After | Result |
 |---|---:|---:|---|
-| Root filesystem | ZFS subvolume, 14 GiB, `df -h` 9.7 GiB used / 4.4 GiB free | 9.2 GiB used / 4.9 GiB free | Approximately 0.5 GiB net recovery after delayed block-accounting update; rounded values are approximate |
+| Root filesystem | User-provided initial estimate: 14 GiB, 74%, about 3.8 GiB free; the nearest saved rounded sample was 9.7 GiB used / 4.4 GiB free | 9.2 GiB used / 4.9 GiB free, 66% | About 0.5 GiB recovered against the nearest saved sample, or about 1.1 GiB against the initial free-space estimate. Both are rounded; no byte-precise initial counter exists, so exact attributable recovery cannot be claimed |
 | Journal | 332.1 MiB | 138.6 MiB | 193.5 MiB vacuumed; 30-day/150-MB limit configured |
 | npm cache | 194,516,490 logical bytes | 63 KiB | npm's cache cleaner completed |
 | pip cache | 67,776,769 logical bytes | absent | Removed directly; pip was not installed |
@@ -228,3 +228,10 @@ A separate redacted security issue was created as Loucka_weather #223 and issue 
 
 
 The table-scoped API grant list above was validated read-only against the current schema: all 45 expected daily-summary tables exist. This inventory is point-in-time; repeat the allowlist/schema comparison before future API metric changes. No grant or API configuration was changed.
+
+
+### Clarification on cleanup accounting and preview sync
+
+The initial cache cleanups changed `df -h` little or not immediately because the output is rounded to 0.1 GiB and the removed cache allocations were relatively small; a later sample showed the rounded 0.5 GiB difference against the nearest saved measurement. No open deleted files were found. Compression ratio, quota/refquota, snapshot-retained blocks and dataset-level free space were not visible from the container and remain unverified; the exact read-only Proxmox-host commands are listed above. No snapshot or backup was removed.
+
+After Loucka_weather PR #222 (documentation-only) merged, the enabled `loucka-preview-sync.timer` advanced `/srv/loucka-preview` to the new main SHA. The inspected `auto-deploy-preview.sh` explicitly targets the test-only preview release directory; the PR changed documentation only, and no production application code/configuration or meteorological data was deployed or changed. Health/readiness checks passed on the preview after sync. No manual deployment was run.
