@@ -24,6 +24,8 @@ CYCLE = "archive_sync_split_v2_cycle"
 AUDIT = "archive_sync_split_v2_insert_audit"
 VERIFY = "archive_sync_split_v2_verification"
 BATCH_SIZE = 100
+# Same named lock as the v1 insert writer. Do not run both timers.
+WRITER_LOCK = "loucka_archive_insert_sync"
 
 
 def canonical(value: Any) -> str:
@@ -43,7 +45,39 @@ def _fields() -> str:
     return ",".join(_qi(x) for x in sorted(ARCHIVE_FIELDS))
 
 
+def _prepare_session(connection: Any, *, readonly: bool) -> None:
+    """Pin the snapshot semantics rather than relying on server defaults."""
+    cur = connection.cursor()
+    try:
+        cur.execute("SET SESSION TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        cur.execute("SET SESSION TRANSACTION " + ("READ ONLY" if readonly else "READ WRITE"))
+        cur.execute("SELECT @@session.tx_isolation AS isolation_level, @@session.tx_read_only AS read_only, @@session.autocommit AS autocommit")
+        row = cur.fetchone()
+        values = list(row.values()) if isinstance(row, Mapping) else list(row)
+        if str(values[0]).upper().replace(" ", "-") != "REPEATABLE-READ" or int(values[1]) != int(readonly) or int(values[2]) != 0:
+            raise SyncError("unexpected transaction session settings")
+    finally:
+        cur.close()
+
+
+def _require_innodb(connection: Any, schema: str, tables: tuple[str, ...]) -> None:
+    """Reject nontransactional or missing tables before relying on rollback."""
+    cur = connection.cursor()
+    try:
+        marks = ",".join(["%s"] * len(tables))
+        cur.execute(f"SELECT TABLE_NAME, ENGINE FROM information_schema.TABLES WHERE TABLE_SCHEMA=%s AND TABLE_NAME IN ({marks})", (schema, *tables))
+        engines = {}
+        for row in cur.fetchall():
+            name, engine = list(row.values()) if isinstance(row, Mapping) else row
+            engines[name] = str(engine).upper()
+        if any(engines.get(table) != "INNODB" for table in tables):
+            raise SyncError("required transactional tables are missing or not InnoDB")
+    finally:
+        cur.close()
+
+
 def _load(connection: Any, schema: str, start: int, end: int) -> list[dict[str, Any]]:
+    _require_innodb(connection, schema, ("archive",))
     cur = connection.cursor()
     try:
         cur.execute("SELECT column_name FROM information_schema.columns WHERE table_schema=%s AND table_name='archive' ORDER BY ordinal_position", (schema,))
@@ -219,6 +253,9 @@ def preview_cycle(source_connection: Any, target_connection: Any, *, batch_size:
     """Read-only full-window preview; it never creates/seeds/changes the v2 cursor."""
     if not 1 <= batch_size <= BATCH_SIZE:
         raise SyncError("batch_size must be between 1 and 100")
+    _prepare_session(source_connection, readonly=True)
+    _prepare_session(target_connection, readonly=True)
+    _require_innodb(target_connection, TARGET_SCHEMA, ("archive", CURSOR, LEDGER, CYCLE, AUDIT, VERIFY))
     cur = target_connection.cursor()
     try:
         cur.execute(f"SELECT `watermark`,`last_cycle_id` FROM `{TARGET_SCHEMA}`.`{CURSOR}` WHERE `sync_name`=%s", (SYNC_NAME,))
@@ -270,8 +307,10 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
     """
     if not 1 <= batch_size <= BATCH_SIZE:
         raise SyncError("batch_size must be between 1 and 100")
+    _prepare_session(source_connection, readonly=True)
+    _prepare_session(target_connection, readonly=False)
     lock_cur = target_connection.cursor()
-    lock_cur.execute("SELECT GET_LOCK(%s, 30)", ("loucka_archive_split_v2",))
+    lock_cur.execute("SELECT GET_LOCK(%s, 30)", (WRITER_LOCK,))
     locked = lock_cur.fetchone()
     locked = next(iter(locked.values())) if isinstance(locked, Mapping) else locked[0]
     if locked != 1:
@@ -281,6 +320,7 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
     cur = None
     try:
         target_connection.begin()
+        _require_innodb(target_connection, TARGET_SCHEMA, ("archive", CURSOR, LEDGER, CYCLE, AUDIT, VERIFY))
         cur = target_connection.cursor()
         cur.execute(f"SELECT `watermark`,`last_cycle_id` FROM `{TARGET_SCHEMA}`.`{CURSOR}` WHERE `sync_name`=%s FOR UPDATE", (SYNC_NAME,))
         stored = cur.fetchone()
@@ -346,6 +386,9 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
                     (next_cursor,cycle_id,SYNC_NAME,watermark))
         if cur.rowcount != 1:
             raise SyncError("cursor compare-and-swap failed")
+        # Read back the actual ledger, audit, cursor and postimages in this
+        # transaction; a trigger or unexpected transformation must not commit.
+        _validate_last_cycle(cur, next_cursor, cycle_id)
         target_connection.commit()
         return {"cycle_id":cycle_id,"previous_cursor":watermark,"cursor":next_cursor,
                 "inserted":len(batch),"source_only_backlog":len(remaining),"conflicts_recorded":len(conflicts),
@@ -364,7 +407,7 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
         raise
     finally:
         try:
-            lock_cur.execute("SELECT RELEASE_LOCK(%s)", ("loucka_archive_split_v2",))
+            lock_cur.execute("SELECT RELEASE_LOCK(%s)", (WRITER_LOCK,))
         except Exception:
             pass
         try:
