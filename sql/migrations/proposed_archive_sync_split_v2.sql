@@ -74,7 +74,8 @@ CREATE TABLE IF NOT EXISTS loucka_reconstruction.archive_sync_split_v2_cycle (
 -- GRANT SELECT,INSERT ON loucka_reconstruction.archive TO '<split_user>'@'<exact-host>';
 -- GRANT SELECT ON loucka_reconstruction.archive_sync_split_v2_cursor TO '<split_user>'@'<exact-host>';
 -- GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON loucka_reconstruction.archive_sync_split_v2_cursor TO '<split_user>'@'<exact-host>';
--- GRANT SELECT,INSERT ON loucka_reconstruction.archive_sync_split_v2_conflict_ledger TO '<split_user>'@'<exact-host>';
+-- GRANT SELECT ON loucka_reconstruction.archive_sync_split_v2_conflict_ledger TO '<split_user>'@'<exact-host>';
+-- GRANT INSERT (sync_name,conflict_key,dateTime,reason_code,source_row_sha256,target_row_sha256,last_seen_cycle_id,source_row_json,target_row_json,first_seen_utc,last_seen_utc,observations) ON loucka_reconstruction.archive_sync_split_v2_conflict_ledger TO '<split_user>'@'<exact-host>';
 -- GRANT UPDATE (`last_seen_utc`,`last_seen_cycle_id`,`observations`) ON loucka_reconstruction.archive_sync_split_v2_conflict_ledger TO '<split_user>'@'<exact-host>';
 -- GRANT SELECT,INSERT ON loucka_reconstruction.archive_sync_split_v2_insert_audit TO '<split_user>'@'<exact-host>';
 -- GRANT SELECT,INSERT ON loucka_reconstruction.archive_sync_split_v2_verification TO '<split_user>'@'<exact-host>';
