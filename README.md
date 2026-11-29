@@ -4,10 +4,12 @@
 Prověřit historická měření přibližně od roku 2009 do roku 2026, odlišit chyby senzorů, změny hardwaru, jednotek a časového posunu od skutečných extrémních jevů a připravit doložené, vratné návrhy rekonstrukce.
 
 ## Infrastrukturа a připojení
-- Auditní prostředí: Debian LXC `zl-dev-AuditMeteo`, projekt `/opt/meteo-audit`.
-- Zdroj: MariaDB, předchozí známá verze 11.8.6 (aktuální ověřit).
-- Připojení bylo ověřeno 2026-10-30 na MariaDB 11.8.6; aktuální host a port jsou pouze v lokálním `.env` a do dokumentace se nekopírují.
-- Analytické CLI znovu používá stávající účet `loucka_audit` z `.env` (`DB_USER`, `DB_PASSWORD`). **Podle provozního nastavení uživatele má do všech původních/produkčních databází pouze SELECT a zápisová oprávnění jen do `loucka_reconstruction`.** V rekonstrukční DB zůstává auditní CLI softwarově read-only (validace SELECT/SHOW a transakce READ ONLY); žádná oprávnění se nemění.
+- Auditní prostředí: Debian LXC `zl-dev-frontendPocasi`, projekt `/opt/meteo-audit`. Bývalé `zl-dev-AuditMeteo` nepoužívej.
+- Existující MariaDB infrastruktura je vzdálená; read-only připojení 2026-11-29 potvrdilo MariaDB 11.8.6. Nepožaduj ani nevytvářej další MariaDB instanci nebo LXC.
+- Historický předpoklad o účtu `loucka_audit` je neplatný. Aktuální read-only preflight zjistil globální administrátorská oprávnění včetně `GRANT OPTION`; `loucka_web_ro` má DDL/DML a `GRANT OPTION` v rekonstrukčním schématu. Tyto účty nepoužívej pro nové DDL/granty ani zápisy meteorologických dat. Do oddělení účtů používej pouze explicitní SELECT/SHOW v read-only transakci; pokud nástroj neumí režim vynutit, nepřipojuj jej.
+- Nové API, RH-preview, sync, reconcile, audit-source a audit-import role jsou navrženy v `sql/admin/2026-11-29-staged/`; jejich vytvoření, granty a cutover vyžadují výslovné schválení přesného SQL/grant diffu. Žádný aplikační účet nesmí dostat `GRANT OPTION`.
+- **Závazné rozhodnutí vlastníka 2026-11-23:** MariaDB/PBS zálohování, kontrola a restore testy jsou mimo rozsah a nejsou blokátorem; nepřipravuj zálohy, dumpy ani novou DB/LXC. Rollback jednotlivé změny zajišťují její vlastní transakční/auditní evidence. Archivace unikátních auditních souborů je samostatná a nesmí se zaměňovat za DB zálohy; podrobnosti jsou v `docs/issue26-owner-decision-ignore-backups.md`.
+- Připojovací údaje jsou pouze v chráněných lokálních souborech nebo systemd credentials; nikdy je nekopíruj do dokumentace ani Gitu.
 - Tajné údaje jsou výhradně v lokálním `.env` s oprávněním 600; nikdy v dokumentaci ani Gitu.
 - **DB:** názvy databází obsahují tečku a pomlčku — v SQL je uzavírej do zpětných apostrofů, např. `` `pocasi-loucka.eu`.`archive` ``.
 
@@ -15,11 +17,11 @@ Prověřit historická měření přibližně od roku 2009 do roku 2026, odliši
 ```dotenv
 DB_HOST=VYPLNIT
 DB_PORT=3306
-DB_USER=loucka_audit
+DB_USER=SCOPED_READ_ONLY_ACCOUNT
 DB_PASSWORD=SET_OUT_OF_BAND
 TZ=Europe/Prague
 ```
-Použij `.gitignore` obsahující `.env` a `.env.*` kromě `.env.example`; nastav `chmod 600 .env`. S existujícím `DB_USER=loucka_audit` a správným `DB_PASSWORD` v lokálním `.env` není potřeba zakládat další účet ani měnit granty.
+Použij `.gitignore` obsahující `.env` a `.env.*` kromě `.env.example`; nastav `chmod 600 .env`. Konkrétní účet nastav jen podle schválené role a DBA runbooku. Neodvozuj oprávnění z názvu účtu ani historických souborů.
 
 ## Ověřené databáze (Weather MCP, 30. 10. 2026)
 `pocasi-loucka.eu`, `loucka_reconstruction`, `old_weewx`, `pocasi-loucka.eu_GW1000`, `pocasi-loucka.eu_old`, `weewx_WH1080`. Přítomna je také systémová `information_schema`.

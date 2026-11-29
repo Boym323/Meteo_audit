@@ -11,8 +11,10 @@ Prováděj reprodukovatelný audit a návrhy rekonstrukcí meteorologických dat
 - Původní `zl-dev-AuditMeteo` se nepoužívá. PR #28, #29, #30, #34, #35, #36 a #38 jsou již sloučeny; nepřidávat jejich změny duplicitně.
 
 ## Bezpečnost a změny dat
-- Ve výchozím stavu **pouze čti**. Neupravuj, nemaž, nepřepisuj ani netrunkuj tabulky v žádné databázi.
-- Před změnou dat vždy připrav: konkrétní SQL návrh, počet dotčených řádků, zálohu, důkazní podklady, možnost rollbacku a ověřovací dotazy. Vyžádej si výslovné schválení změny.
+- **Závazné rozhodnutí vlastníka z 2026-11-23:** zálohování MariaDB a PBS je mimo rozsah Meteo_audit. Nevytvářej ani nekontroluj zálohy/dumpy a neprováděj restore testy. Nevyžaduj ani nevytvářej novou MariaDB instanci či LXC. Stav obnovitelnosti záloh je vlastníkem přijaté riziko, nikoli blokátor projektu. Autoritativní záznam je `docs/issue26-owner-decision-ignore-backups.md`; tato instrukce má přednost před staršími rozpornými runbooky.
+- Archivace unikátních auditních podkladů na schválené persistentní úložiště je samostatná správa reprodukovatelnosti; nejde o databázové/PBS zálohování.
+- Ve výchozím stavu **pouze čti**. Bez schválení neměň, nemaž, nepřepisuj ani netruncuj tabulky v žádné databázi.
+- Před každou konkrétní databázovou změnou připrav SQL/DDL, dotčené objekty a rozsah, důkazy a validační dotazy, transakční/auditní chování a rollback samotné změny. Vyžádej si výslovné schválení přesného SQL/grant diffu; obecné schválení projektu nestačí. Nepřidávej zálohu ani restore test jako předpoklad.
 - Neprováděj automaticky ani opravy odvozených veličin (`rainRate`, denní akumulace) bez znalosti jejich přesné sémantiky v daném období.
 - Chybějící měření **není totéž co nula**. Nulu dosazuj jen při doložené bezesrážkové situaci a po schválení pravidla rekonstrukce.
 - Každé podezření a návrh opravy eviduj s časem UTC, názvem veličiny, původní hodnotou, navrženou hodnotou, zdrojem a stupněm jistoty.
