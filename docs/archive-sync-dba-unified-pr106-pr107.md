@@ -1,8 +1,11 @@
 # Unified DBA sequence for archive-sync PR #106 and #107
 
-Operator procedure only. Neither proposal has been applied to a live MariaDB
-instance in this review. PR #107 remains open for review; a DEV cutover still
-requires its separate approval and maintenance window.
+Operator procedure only. PR #106 (`a7826cb`) and PR #107 (`57bd1d0`, updated
+base head `bc29ccb`) are merged to `main` at `976d314`; CI passed on both the
+combined PR branch and the merge commit. This is source-code approval only:
+none of these database migrations, grants, credentials, or service cutover
+steps has been applied. A DEV cutover still requires an isolated DEV database,
+DBA approval, and a maintenance window.
 
 ## Stage 0 — read-only preflight
 
