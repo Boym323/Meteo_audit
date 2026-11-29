@@ -69,9 +69,11 @@ CREATE TABLE IF NOT EXISTS loucka_reconstruction.archive_sync_split_v2_cycle (
 ) ENGINE=InnoDB;
 
 -- Dedicated v2 runtime account only; exact host/user must be selected by DBA.
--- No GRANT OPTION, DDL, DELETE, UPDATE on archive, or access to approval columns.
+-- No GRANT OPTION, DDL, direct INSERT/DELETE/UPDATE on archive, or access to approval columns.
 -- GRANT SELECT ON `pocasi-loucka.eu`.archive TO '<split_user>'@'<exact-host>';
--- GRANT SELECT,INSERT ON loucka_reconstruction.archive TO '<split_user>'@'<exact-host>';
+-- Install proposed_archive_sync_split_v2_guard.sql first.
+-- GRANT SELECT ON loucka_reconstruction.archive TO '<split_user>'@'<exact-host>';
+-- GRANT EXECUTE ON PROCEDURE loucka_reconstruction.gw3000_insert_split_v2 TO '<split_user>'@'<exact-host>';
 -- GRANT SELECT ON loucka_reconstruction.archive_sync_split_v2_cursor TO '<split_user>'@'<exact-host>';
 -- GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON loucka_reconstruction.archive_sync_split_v2_cursor TO '<split_user>'@'<exact-host>';
 -- GRANT SELECT ON loucka_reconstruction.archive_sync_split_v2_conflict_ledger TO '<split_user>'@'<exact-host>';
