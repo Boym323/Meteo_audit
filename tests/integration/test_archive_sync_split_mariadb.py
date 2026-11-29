@@ -547,6 +547,19 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         self.assertEqual(self.run_sync()["inserted"],0)
         self.assertEqual(self.count(TARGET,"archive"),1)
 
+    def test_non_innodb_audit_evidence_fails_closed(self):
+        self.add_source(row(PROTECTED_LOWER_BOUND+720))
+        conn=db(TARGET)
+        try:
+            with conn.cursor() as cur:cur.execute(f"ALTER TABLE `{CYCLE_CONFLICT}` ENGINE=MyISAM")
+            conn.commit()
+            with self.assertRaisesRegex(Exception,"must all be InnoDB"):
+                self.run_sync()
+            self.assertEqual(self.count(TARGET,"archive"),0)
+        finally:
+            with conn.cursor() as cur:cur.execute(f"ALTER TABLE `{CYCLE_CONFLICT}` ENGINE=InnoDB")
+            conn.commit();conn.close()
+
     def test_duplicate_source_is_conflict_and_not_inserted(self):
         a, b = row(PROTECTED_LOWER_BOUND+600), row(PROTECTED_LOWER_BOUND+600, temp=14)
         inserts, conflicts = _plan([a,b], [])
