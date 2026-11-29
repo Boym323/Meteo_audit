@@ -113,3 +113,60 @@ These are read-only. Do not destroy snapshots, backups or resize the disk withou
 - Release/camera retention needs owner-approved policy; Codex old binary pruning has no supported safe command identified.
 - ZFS snapshots, compression and quotas require host commands above.
 - GitHub branches and PR metadata were verified remotely. CI has no runs for these heads, so repository Actions validation remains unavailable. PRs remain open pending normal review/merge.
+
+## Follow-up: structured audit import dry-run (2026-11-29)
+
+No MariaDB DDL or writes were executed. The available credential is also configured in the active web API environment and has privileges beyond SELECT on `loucka_reconstruction`; it is therefore not an acceptable import identity. No distinct audit-import credential was found. The MariaDB server is remote, and database table size/free-space metadata is not a measure of server filesystem headroom. A remote free-space/capacity check was unavailable. These are concrete blockers to the approved import preconditions, not a rejection of the proposed audit tables.
+
+Local source validation, without meteorological recomputation:
+
+- `FINAL_MIGRATION_MANIFEST_20261117.jsonl`: 92,664 operation records; 92,664 unique operation IDs and natural keys `(dateTime, variable, operation)`. The file SHA-256 is `a6ed14c902b9bec4e746c00aeb71aed225b9672363592cf5add3d57a3a242ef6`. It contains 92,366 `QUARANTINE` decisions and 298 `ALREADY_APPLIED` rows. All 92,664 retain `REQUIRES_SEPARATE_OWNER_APPROVAL`; import must not alter these statuses.
+- `historical_value_concordance.sqlite`: SHA-256 `1e34859d05bb0ec20d3810c4fbb376d231a6ee0bfca0c4c636dcfb2d1114e4ba`; read-only SQLite `quick_check` returns `ok`. Its timestamp evidence has 1,695,104 unique timestamp keys, and its field rollup has 1,800 unique `(period, variable)` keys. It remains a source snapshot, not a substitute for a relational audit ledger.
+- `STATISTICAL_READINESS_CURRENT.json`: SHA-256 `cd1e069fdf228bd712fd436455735734c3e14bdc31c51033a89193a7f93b908c`; arrays have 51,528 daily, 1,704 monthly, 144 annual, 1,704 provenance, 1,651 missing-data, 1,704 publication-blocker, and 1,651 reconstruction-recommendation rows; each array's natural key is unique. Snapshot time is 2026-11-15T16:03:04Z and it refers to the SQLite snapshot above.
+
+The existing `loucka_reconstruction` tables do not establish content-equivalence for those complete source sets. A direct lookup of manifest `audit_event_id` found only 7 matching references among the 298 `ALREADY_APPLIED` records; that is not sufficient to classify the remaining records as absent or to import them. A natural-key/value/source comparison against every candidate ledger and archive-sync audit table remains a required preflight, and no import was made on the basis of row counts alone.
+
+### Proposed isolated audit schema
+
+After the preconditions below pass, create separate audit-only tables in `loucka_reconstruction`, each keyed by a deterministic source fingerprint and natural key. Suggested logical tables:
+
+- `audit_import_source`: source kind, source SHA-256, source URI/path identifier (redacted/relative), row count, schema version, capture time, import time, importer identity, validation summary.
+- `audit_final_migration_decision`: source SHA-256, `operation_id` (unique), `dateTime`, variable, operation, original/candidate values, units, source identifiers, reason, event references, all original status/approval/quality flags, canonical row hash, and the unchanged raw decision payload.
+- `audit_historical_value_concordance`: source SHA-256, timestamp key, variable/field, original and concordant values, unit, source/provenance references, quality and correction flags, canonical row hash, and raw source payload. Snapshot metadata is stored separately and tied by FK/import ID.
+- `audit_statistical_readiness`: source SHA-256, output kind, period/local-day, variable, all original measures/reasons/flags, canonical row hash, and raw row payload.
+
+Use `utf8mb4`, explicit source timestamps and units, deterministic canonicalization documented alongside the importer, unique keys on the stated natural keys, and foreign keys to the import-source record where MariaDB engine/schema rules permit. Never write these rows into `archive` or mark any estimate approved. Preserve `RESTORED`, `ESTIMATED`, `UNAPPROVED`, quarantine and other source values verbatim.
+
+### Required import runbook and rollback
+
+1. Obtain a separate, temporary audit importer account scoped only to the new audit tables; do not reuse the API principal. Record effective grants and verify the API principal remains SELECT-only after its separate security remediation.
+2. On the MariaDB host, have the DBA report available tablespace/filesystem capacity and quota, expected index/data expansion, engine, binlog/replication constraints, and maintenance window. LXC free space is not a proxy for this remote capacity.
+3. Run schema-only migration validation on an isolated clone; capture `SHOW CREATE TABLE`, server version, collation and engine. Estimate sizes from canonical serialized rows and indexes. Dry-run computes source hashes, row hashes, counts, natural-key uniqueness, per-source totals and a collision report without writes.
+4. Compare each incoming natural key and canonical content hash against *all* equivalent existing ledgers. Exact matches are skipped and accounted for; any same-key/different-content collision aborts the whole source. Do not infer missing data from a count mismatch alone.
+5. Import one source fingerprint per transaction/bounded batch into only the new audit tables. Enforce unique keys; validate inserted + exact-skipped = source count and compare deterministic aggregate hashes and representative full rows from source to DB. Record validation outcome in the import-source record only after the transaction validates.
+6. Rollback by deleting only rows tagged with that import ID/source fingerprint, after checking no references were added and no approval state changed. Keep the import manifest/tombstone and pre-import schema definitions. Because MariaDB DDL may auto-commit, schema rollback is a separately reviewed `DROP TABLE` of only the newly created, empty or precisely attributable audit tables; never roll back unrelated reconstruction or production tables.
+
+Until separate credentials, server-capacity evidence and full content-equivalence dry-run exist, the source SQLite, JSON and manifest remain the authoritative local audit artifacts and must not be removed.
+
+## Web API least-privilege design and security follow-up
+
+The API and the audit tooling currently share the available MariaDB identity. Effective grants include write/schema-management authority in the reconstruction schema. No grants were changed. This is tracked in [Loucka_weather issue #69](https://github.com/Boym323/Loucka_weather/issues/69) and a separate redacted security issue [#223](https://github.com/Boym323/Loucka_weather/issues/223). Public code also has hard-coded internal endpoint/identifier references; exact values and locations are withheld from this public report/issue pending remediation.
+
+For issue #69, the proposed replacement is a dedicated principal, e.g. `'loucka_api_ro'@'<approved-api-source-host>'`, with `SELECT` only on `pocasi-loucka.eu.archive` and the daily summary tables actually used by the API (`archive_day_<metric>` for its allowlisted metrics; wind aliases and gust-direction joins must be taken from `api/src/db.ts`). Do not grant schema-wide access, DML, DDL, `GRANT OPTION`, or access to `loucka_reconstruction`. Permit metadata reads only as required by the API's `information_schema.COLUMNS` lookup. Confirm the API's source host from deployment configuration through the DBA's private channel; do not put an internal address in the public PR or issue.
+
+Administrator SQL template (placeholders intentionally require private operator substitution; no password is embedded):
+
+```sql
+CREATE USER 'loucka_api_ro'@'<approved-api-source-host>' IDENTIFIED BY '<secret-from-approved-secret-manager>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive` TO 'loucka_api_ro'@'<approved-api-source-host>';
+-- Repeat this table-scoped GRANT for the existing allowlisted daily tables referenced by api/src/db.ts.
+SHOW GRANTS FOR 'loucka_api_ro'@'<approved-api-source-host>';
+```
+
+Configuration cutover: create the secret in the approved secret manager; prepare an API config change in a reviewed PR; validate connectivity and exact query coverage in staging; retain the existing API config for rollback; switch only the API service to the new principal, restart that service in an approved deployment, check `/api/v1/readyz` and all API routes, and confirm grants using a DBA read-only session. Rollback restores the prior API credential/config and restarts the API. Do not revoke or alter the shared principal as part of this task; it may be in use by audit tools. DBA grant creation and any production configuration cutover remain operator-controlled.
+
+## Repository and PR follow-up
+
+A separate redacted security issue was created as Loucka_weather #223. PR #101 and #222 remain open. GitHub Actions returned no workflow runs for either head; the GitHub integration cannot read branch-protection requirements (403). Therefore the standard merge conditions cannot be verified, and neither PR was merged. No merge bypass was attempted. The API DB scope and security finding above are now explicit for maintainers.
+
+The audit repo contains extensive untracked historical outputs and source-like files. Only reviewed source/test/documentation files may be staged; the current broad untracked tree has not been bulk-added because it includes private/raw data and generated evidence. Existing local unit test invocation is blocked because `pytest` is not installed (`python -m pytest` is not assumed available). `git diff --check` passed and `scripts/check_repo_secrets.py` reported a pass over tracked files; this scan does not certify all untracked files. The outstanding source-porting work requires a per-file allowlist and privacy review, not a blanket add.
