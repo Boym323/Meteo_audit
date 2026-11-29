@@ -114,7 +114,8 @@ class SplitSyncMariaDBTests(unittest.TestCase):
                     f"GRANT SELECT,INSERT ON `{TARGET}`.archive TO {principal}",
                     f"GRANT SELECT ON `{TARGET}`.{CURSOR} TO {principal}",
                     f"GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON `{TARGET}`.{CURSOR} TO {principal}",
-                    f"GRANT SELECT,INSERT ON `{TARGET}`.{LEDGER} TO {principal}",
+                    f"GRANT SELECT ON `{TARGET}`.{LEDGER} TO {principal}",
+                    f"GRANT INSERT (sync_name,conflict_key,dateTime,reason_code,source_row_sha256,target_row_sha256,last_seen_cycle_id,source_row_json,target_row_json,first_seen_utc,last_seen_utc,observations) ON `{TARGET}`.{LEDGER} TO {principal}",
                     f"GRANT UPDATE (last_seen_utc,last_seen_cycle_id,observations) ON `{TARGET}`.{LEDGER} TO {principal}",
                     f"GRANT SELECT,INSERT ON `{TARGET}`.{AUDIT} TO {principal}",
                     f"GRANT SELECT,INSERT ON `{TARGET}`.{VERIFY} TO {principal}",
@@ -138,12 +139,14 @@ class SplitSyncMariaDBTests(unittest.TestCase):
                     "UPDATE archive SET UV=1 WHERE dateTime=0",
                     "DELETE FROM archive WHERE dateTime=0",
                     f"UPDATE {LEDGER} SET approval_status='APPROVED' WHERE dateTime=0",
+                    f"INSERT INTO {LEDGER} (approval_status) VALUES ('APPROVED')",
                     "CREATE TABLE forbidden_ddl (id INT)",
                     f"UPDATE `{SOURCE}`.archive SET UV=1 WHERE dateTime=0",
                 ):
                     with target.cursor() as cur:
-                        with self.assertRaises(pymysql.MySQLError):
+                        with self.assertRaises(pymysql.MySQLError) as denied:
                             cur.execute(statement)
+                        self.assertIn(denied.exception.args[0], (1142, 1143))
                     target.rollback()
             finally:
                 source.close()
