@@ -62,6 +62,17 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         for statement in sql.split(";"):
             if statement.strip():
                 cur.execute(statement)
+        with open("sql/migrations/proposed_archive_sync_split_v2_guard.sql", encoding="utf-8") as f:
+            guard = "\n".join(line for line in f if not line.lstrip().startswith("--"))
+        before, rest = guard.split("DELIMITER //")
+        routine, after = rest.split("END//", 1)
+        for statement in before.split(";"):
+            if statement.strip():
+                cur.execute(statement)
+        cur.execute(routine.strip() + "\nEND")
+        for statement in after.replace("DELIMITER ;", "").split(";"):
+            if statement.strip():
+                cur.execute(statement)
         conn.commit()
         cur.close()
         conn.close()
@@ -111,7 +122,8 @@ class SplitSyncMariaDBTests(unittest.TestCase):
                 cur.execute(f"CREATE USER {principal}")
                 grants = [
                     f"GRANT SELECT ON `{SOURCE}`.archive TO {principal}",
-                    f"GRANT SELECT,INSERT ON `{TARGET}`.archive TO {principal}",
+                    f"GRANT SELECT ON `{TARGET}`.archive TO {principal}",
+                    f"GRANT EXECUTE ON PROCEDURE `{TARGET}`.gw3000_insert_split_v2 TO {principal}",
                     f"GRANT SELECT ON `{TARGET}`.{CURSOR} TO {principal}",
                     f"GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON `{TARGET}`.{CURSOR} TO {principal}",
                     f"GRANT SELECT ON `{TARGET}`.{LEDGER} TO {principal}",
@@ -135,9 +147,16 @@ class SplitSyncMariaDBTests(unittest.TestCase):
                 result = run_cycle(source, target)
                 self.assertEqual((result["inserted"], result["conflicts_recorded"]), (1, 1))
                 self.assertEqual(run_cycle(source, target)["inserted"], 0)
+                for invalid in (PROTECTED_LOWER_BOUND, ts + 999):
+                    with target.cursor() as cur:
+                        with self.assertRaises(pymysql.MySQLError) as denied:
+                            cur.execute(f"CALL `{TARGET}`.gw3000_insert_split_v2(%s)", (invalid,))
+                        self.assertEqual(denied.exception.args[0], 1644)
+                    target.rollback()
                 for statement in (
                     "UPDATE archive SET UV=1 WHERE dateTime=0",
                     "DELETE FROM archive WHERE dateTime=0",
+                    "INSERT INTO archive (dateTime,usUnits,`interval`) VALUES (1,16,5)",
                     f"UPDATE {LEDGER} SET approval_status='APPROVED' WHERE dateTime=0",
                     f"INSERT INTO {LEDGER} (approval_status) VALUES ('APPROVED')",
                     "CREATE TABLE forbidden_ddl (id INT)",
