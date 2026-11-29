@@ -95,9 +95,16 @@ class SplitSyncMariaDBTests(unittest.TestCase):
     def test_proposed_limited_grants_and_real_runtime(self):
         # Use the identical restricted account for both connections, matching
         # the DBA proposal. Socket and TCP integration runners differ.
-        host = "localhost" if os.environ.get("METEO_AUDID_MARIADB_SOCKET") else "127.0.0.1"
-        principal = f"'split_test'@'{host}'"
         admin = db()
+        with admin.cursor() as cur:
+            cur.execute("SELECT SUBSTRING_INDEX(USER(), '@', -1) AS client_host")
+            host = str(cur.fetchone()["client_host"])
+        # A CI service container sees the Docker bridge address, not 127.0.0.1.
+        # Pin the observed host, never grant access to a wildcard host.
+        if not host or not all(c.isascii() and (c.isalnum() or c in ".:-") for c in host):
+            admin.close()
+            self.fail("unexpected isolated test client host")
+        principal = f"'split_test'@'{host}'"
         try:
             with admin.cursor() as cur:
                 cur.execute(f"DROP USER IF EXISTS {principal}")
