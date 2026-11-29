@@ -233,8 +233,11 @@ def preview_cycle(source_connection: Any, target_connection: Any, *, batch_size:
     source_connection.begin()
     try:
         source_cur = source_connection.cursor()
-        source_cur.execute("SELECT MAX(`dateTime`) FROM `pocasi-loucka.eu`.`archive` WHERE `dateTime` > %s", (PROTECTED_LOWER_BOUND,))
-        result = source_cur.fetchone()
+        try:
+            source_cur.execute("SELECT MAX(`dateTime`) FROM `pocasi-loucka.eu`.`archive` WHERE `dateTime` > %s", (PROTECTED_LOWER_BOUND,))
+            result = source_cur.fetchone()
+        finally:
+            source_cur.close()
         source_max = result[0] if not isinstance(result, Mapping) else next(iter(result.values()))
         end = int(source_max) + 1 if source_max is not None else PROTECTED_LOWER_BOUND + 1
         start = PROTECTED_LOWER_BOUND + 1
@@ -274,9 +277,10 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
     if locked != 1:
         lock_cur.close()
         raise SyncError("could not acquire split-v2 single-writer lock")
-    target_connection.begin()
     source_transaction_open = False
+    cur = None
     try:
+        target_connection.begin()
         cur = target_connection.cursor()
         cur.execute(f"SELECT `watermark`,`last_cycle_id` FROM `{TARGET_SCHEMA}`.`{CURSOR}` WHERE `sync_name`=%s FOR UPDATE", (SYNC_NAME,))
         stored = cur.fetchone()
@@ -290,8 +294,11 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
         source_connection.begin()
         source_transaction_open = True
         source_cur = source_connection.cursor()
-        source_cur.execute("SELECT MAX(`dateTime`) FROM `pocasi-loucka.eu`.`archive` WHERE `dateTime` > %s", (PROTECTED_LOWER_BOUND,))
-        result = source_cur.fetchone()
+        try:
+            source_cur.execute("SELECT MAX(`dateTime`) FROM `pocasi-loucka.eu`.`archive` WHERE `dateTime` > %s", (PROTECTED_LOWER_BOUND,))
+            result = source_cur.fetchone()
+        finally:
+            source_cur.close()
         source_max = result[0] if not isinstance(result, Mapping) else next(iter(result.values()))
         end = int(source_max) + 1 if source_max is not None else PROTECTED_LOWER_BOUND + 1
         start = PROTECTED_LOWER_BOUND + 1
@@ -350,7 +357,10 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
                 source_connection.rollback()
             except Exception:
                 pass
-        target_connection.rollback()
+        try:
+            target_connection.rollback()
+        except Exception:
+            pass
         raise
     finally:
         try:
@@ -361,6 +371,11 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
             lock_cur.close()
         except Exception:
             pass
+        if cur is not None:
+            try:
+                cur.close()
+            except Exception:
+                pass
 
 
 def monitoring_snapshot(source_connection: Any, target_connection: Any,
