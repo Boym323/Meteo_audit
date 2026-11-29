@@ -26,18 +26,10 @@ CREATE TABLE IF NOT EXISTS loucka_reconstruction.archive_sync_audit (
   KEY ix_sync_audit_timestamp (dateTime)
 ) ENGINE=InnoDB;
 
--- Grant proposal for a dedicated operational identity; replace both placeholders
--- only after the exact account host has been approved. The sync account receives
--- SELECT on source/target, UPDATE cursor, INSERT audit/verification and EXECUTE
--- on the frozen routine. It receives no archive INSERT/UPDATE/DELETE and no DDL.
--- The locked routine definer alone receives allowlist SELECT and archive INSERT.
--- GRANT SELECT ON `pocasi-loucka.eu`.archive TO '<sync_user>'@'<exact-host>';
--- GRANT SELECT ON loucka_reconstruction.archive TO '<sync_user>'@'<exact-host>';
--- GRANT SELECT,UPDATE ON loucka_reconstruction.archive_sync_cursor TO '<sync_user>'@'<exact-host>';
--- GRANT SELECT,INSERT ON loucka_reconstruction.archive_sync_audit TO '<sync_user>'@'<exact-host>';
--- GRANT SELECT,INSERT ON loucka_reconstruction.archive_sync_verification TO '<sync_user>'@'<exact-host>';
--- GRANT EXECUTE ON PROCEDURE loucka_reconstruction.gw3000_insert_frozen_archive TO '<sync_user>'@'<exact-host>';
--- No archive trigger is created. Other authorized identities retain their existing archive INSERT paths.
+-- All application grants are centralized in
+-- sql/admin/2026-11-29-staged/03-sync-and-reconcile-grants.sql after PR #107's
+-- v2 schema/routine is installed. Do not apply another grant set from here.
+-- The locked routine definer alone receives source SELECT and archive INSERT.
 
 -- Append-only post-commit evidence. The immutable audit rows are created in the
 -- archive transaction; this table is appended only after an independent readback.
@@ -51,5 +43,4 @@ CREATE TABLE IF NOT EXISTS loucka_reconstruction.archive_sync_verification (
   UNIQUE KEY uq_archive_sync_verification_batch (batch_id)
 ) ENGINE=InnoDB;
 
--- Operational account receives SELECT, INSERT only on verification evidence;
--- archive writes are via EXECUTE on the frozen procedure only.
+-- Operational grants are defined only in the unified staged grant file above.
