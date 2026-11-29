@@ -62,11 +62,13 @@ No new database schema or migration was needed for the work completed. Original 
 
 ## GitHub/source status
 
-Relevant existing remotes are `Boym323/Loucka_weather` for the web/service and `Boym323/Meteo_audit` for audit code. `/opt/meteo-audit`, `/opt/meteo-audit-issue26`, `/opt/meteo-pressure-chmi`, `/opt/meteo-pressure-whpilot` and `/root/meteo-audit` are separate worktrees/clones pointing at `Meteo_audit`. Their code branches have upstream history, but large local evidence is untracked or modified. The main/root worktrees have many unrelated, sensitive or bulky untracked files and were not pushed. Only this report and safe, anonymized operational artifacts were submitted.
+Relevant existing remotes are `Boym323/Loucka_weather` for the web/service and `Boym323/Meteo_audit` for audit code. `/opt/meteo-audit`, `/opt/meteo-audit-issue26`, `/opt/meteo-pressure-chmi`, `/opt/meteo-pressure-whpilot` and `/root/meteo-audit` are separate worktrees/clones pointing at `Meteo_audit`. Their code branches have upstream history, but large local evidence is untracked or modified. The main/root worktrees have many unrelated, sensitive or bulky untracked files and were not pushed. Reviewed source, tests, SQL and method documentation were submitted separately from generated data.
 
-- `Meteo_audit` PR [#101](https://github.com/Boym323/Meteo_audit/pull/101), branch `codex/storage-audit-finalization-20261129`, current commit `c47420ccb15adad8cd05a522f617885d868ac362`; clean diff, mergeable, and its current GitHub CI run passed.
-- `Loucka_weather` PR [#222](https://github.com/Boym323/Loucka_weather/pull/222), branch `codex/storage-audit-context-20261129`, current commit `c457691c7f7abbb1d4822e210f84d207833ed636`; clean diff and mergeable. The repository has no CI run for this documentation-only branch.
-- GitHub Actions status at final validation: PR #101 head `5b9ba4f06ac63995aaf7816b3818f0616d7c07f7` passed CI; PR #222 has no workflow runs. The source-code PR #100 has a queued CI run and currently conflicts with `main` (84 commits ahead, 7 behind); it is not merge-ready.
+- `Meteo_audit` PR [#101](https://github.com/Boym323/Meteo_audit/pull/101), head `314b47afb1e12b8a8ba02f90ae39b869e0ddcc82`, merged by squash as `87bbe0b706c73b57194813a78e18f5934013899a`; GitHub CI passed.
+- `Loucka_weather` PR [#222](https://github.com/Boym323/Loucka_weather/pull/222), head `c457691c7f7abbb1d4822e210f84d207833ed636`, merged by squash as `6d3a714d3efdf419d7e22ff54312f5b6133e3d3d`; documentation-only repo has no CI workflow.
+- `Meteo_audit` source PR [#102](https://github.com/Boym323/Meteo_audit/pull/102), head `b9b10010c9648da6f0d476b2054b3ca9d2f01fb8`, merged by squash as `83493ea74fbbb51dc77e2a8ab4e2a530b5b401ed`; GitHub CI passed. It contains 165 source/test/SQL/method files, no generated exports or databases.
+- `Meteo_audit` source PR [#100](https://github.com/Boym323/Meteo_audit/pull/100) remains open at `5b5ce0e6a828217583afc081e81f0031558dfb50`; its CI run is still queued and the branch conflicts with `main` (84 commits ahead, 7 behind). It is not merge-ready.
+- Both base branches for #101/#222 were unprotected; the exact final diff checks found no literal private IPv4 addresses. Security issue [Loucka_weather #223](https://github.com/Boym323/Loucka_weather/issues/223) contains only redacted findings.
 
 Before GitHub publication, the new report/scripts were checked for credentials, private host addresses and raw logs. `.gitignore` was extended for SQLite WAL/SHM sidecars. The web repo uses a clean worktree for a context note. No database dump, raw export, private address, credential, environment file, Codex history or large dataset is included.
 
@@ -116,7 +118,7 @@ These are read-only. Do not destroy snapshots, backups or resize the disk withou
 
 ## Follow-up: structured audit import dry-run (2026-11-29)
 
-At this final report commit, documentation PRs #101 and #222 had passed the checks above and were ready for standard merge. The source PR #100 remains unmerged due to base-branch conflicts and pending CI.
+Documentation PRs #101 and #222 were merged after final diff and repository checks. Source PR #102 was merged after its CI passed. Source PR #100 remains unmerged because its branch conflicts with `main` and its CI run has not completed.
 
 No MariaDB DDL or writes were executed. The available credential is also configured in the active web API environment and has privileges beyond SELECT on `loucka_reconstruction`; it is therefore not an acceptable import identity. No distinct audit-import credential was found. The MariaDB server is remote, and database table size/free-space metadata is not a measure of server filesystem headroom. A remote free-space/capacity check was unavailable. These are concrete blockers to the approved import preconditions, not a rejection of the proposed audit tables.
 
@@ -169,6 +171,13 @@ Configuration cutover: create the secret in the approved secret manager; prepare
 
 ## Repository and PR follow-up
 
-A separate redacted security issue was created as Loucka_weather #223. PR #101 and #222 remain open. GitHub Actions returned no workflow runs for either head; the GitHub integration cannot read branch-protection requirements (403). Therefore the standard merge conditions cannot be verified, and neither PR was merged. No merge bypass was attempted. The API DB scope and security finding above are now explicit for maintainers.
+A separate redacted security issue was created as Loucka_weather #223 and issue #69 was updated. PRs #101 and #222 were merged with squash commits shown above. Source PR #102 preserved 165 reviewed Python/SQL/test/method files without generated datasets; its local CI-equivalent run had 351 tests pass, 22 evidence-dependent skips, zero failures/errors, and GitHub CI passed. The source commit in PR #100 (`5b5ce0e6a828217583afc081e81f0031558dfb50`) preserves the DST-aware interval implementation and secret scanner, with 15 focused tests passing; that branch remains blocked by conflicts and queued CI. Nine files with internal endpoint references or possible credential patterns and three direct application scripts were excluded from public commits. Large generated outputs and raw data were not bulk-added.
 
-A source-code follow-up was submitted to existing Meteo_audit PR #100, commit `5b5ce0e6a828217583afc081e81f0031558dfb50`: it contains the actual interval-boundary/DST implementation, focused tests, secret-scanner changes, and linked method documentation (8 reviewed files). All 15 focused `unittest` cases passed; `compileall`, tracked-file secret scan, and `git diff --check` passed. `pytest` is not installed. The remaining thousands of untracked files include private/raw and generated evidence; they were not bulk-added. The PR has a queued CI run and is merge-blocked by divergence/conflicts with `main`; reconcile its branch before publication. The scanner only covers tracked content, so no claim is made that all untracked files are safe to publish.
+
+## Final post-merge verification (2026-11-29)
+
+- `deploy/lxc/site-readiness-audit.sh`: completed with no critical local blocker. Local/public API readiness returned ready; `/api/v1/live/current` and `/api/v1/monitor/status` returned HTTP 200. Camera archive, source freshness and deployed SHA checks passed after the documentation merge synced.
+- `deploy/lxc/preview-operations-check.sh`: second read-only run reported 0 FAIL and 1 WARN. The warning remains actual reboot firewall persistence and external port isolation; MariaDB ACL and full backend rollback also remain outside this LXC verification. An earlier invocation coincided with the five-minute archive sync timer transition and transiently reported two timer failures; read-only `systemctl status` showed it active/waiting, and the subsequent audit passed.
+- `systemctl --failed`: 0 failed units. The archive sync timer is active/waiting; its most recent run exited successfully. Weather API, previews, Nginx and the camera collector were active at validation.
+- Final root `df -h`: 14 GiB size, 9.2 GiB used, 4.9 GiB available, 66%. Byte counters at final sample: 15,032,385,536 total, 9,827,516,416 used, 5,204,869,120 available. Journal use was 139 MiB. No audited database or data artifact was deleted.
+- SQLite quick check and ZIP/gzip integrity checks remain passed from the initial finalization run. No approved NAS/archive target became available; important artifacts remain local and must not be removed.
