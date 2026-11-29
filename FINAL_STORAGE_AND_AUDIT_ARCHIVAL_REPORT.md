@@ -64,8 +64,8 @@ No new database schema or migration was needed for the work completed. Original 
 
 Relevant existing remotes are `Boym323/Loucka_weather` for the web/service and `Boym323/Meteo_audit` for audit code. `/opt/meteo-audit`, `/opt/meteo-audit-issue26`, `/opt/meteo-pressure-chmi`, `/opt/meteo-pressure-whpilot` and `/root/meteo-audit` are separate worktrees/clones pointing at `Meteo_audit`. Their code branches have upstream history, but large local evidence is untracked or modified. The main/root worktrees have many unrelated, sensitive or bulky untracked files and were not pushed. Only this report and safe, anonymized operational artifacts were submitted.
 
-- `Meteo_audit` PR [#101](https://github.com/Boym323/Meteo_audit/pull/101), branch `codex/storage-audit-finalization-20261129`, current commit `8f0ef83453d00122e5a3c5742c16808f14f5ed9a`, open and mergeable, not merged.
-- `Loucka_weather` PR [#222](https://github.com/Boym323/Loucka_weather/pull/222), branch `codex/storage-audit-context-20261129`, commit `36ee061ad19daa502358f66ba22930190b1567bd`, open and mergeable, not merged.
+- `Meteo_audit` PR [#101](https://github.com/Boym323/Meteo_audit/pull/101), branch `codex/storage-audit-finalization-20261129`, current commit `c47420ccb15adad8cd05a522f617885d868ac362`; clean diff, mergeable, and its current GitHub CI run passed.
+- `Loucka_weather` PR [#222](https://github.com/Boym323/Loucka_weather/pull/222), branch `codex/storage-audit-context-20261129`, current commit `c457691c7f7abbb1d4822e210f84d207833ed636`; clean diff and mergeable. The repository has no CI run for this documentation-only branch.
 - GitHub Actions status at final validation: PR #101 head `5b9ba4f06ac63995aaf7816b3818f0616d7c07f7` passed CI; PR #222 has no workflow runs. The source-code PR #100 has a queued CI run and currently conflicts with `main` (84 commits ahead, 7 behind); it is not merge-ready.
 
 Before GitHub publication, the new report/scripts were checked for credentials, private host addresses and raw logs. `.gitignore` was extended for SQLite WAL/SHM sidecars. The web repo uses a clean worktree for a context note. No database dump, raw export, private address, credential, environment file, Codex history or large dataset is included.
@@ -115,6 +115,8 @@ These are read-only. Do not destroy snapshots, backups or resize the disk withou
 - GitHub branches and PR metadata were verified remotely. CI has no runs for these heads, so repository Actions validation remains unavailable. PRs remain open pending normal review/merge.
 
 ## Follow-up: structured audit import dry-run (2026-11-29)
+
+At this final report commit, documentation PRs #101 and #222 had passed the checks above and were ready for standard merge. The source PR #100 remains unmerged due to base-branch conflicts and pending CI.
 
 No MariaDB DDL or writes were executed. The available credential is also configured in the active web API environment and has privileges beyond SELECT on `loucka_reconstruction`; it is therefore not an acceptable import identity. No distinct audit-import credential was found. The MariaDB server is remote, and database table size/free-space metadata is not a measure of server filesystem headroom. A remote free-space/capacity check was unavailable. These are concrete blockers to the approved import preconditions, not a rejection of the proposed audit tables.
 
