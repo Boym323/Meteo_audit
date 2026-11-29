@@ -50,6 +50,59 @@ them.
 - The insert audit and conflict ledger are metadata with queryable JSON fields;
   no SQLite database or ZIP is stored as a MariaDB BLOB.
 
+### Compatibility and writer exclusion
+
+V2 insert and postimage evidence is written to the canonical v1
+`archive_sync_audit` and `archive_sync_verification` tables with batch IDs
+starting `gw3000-continuous-v2-`. The v2 conflict ledger and cycle table remain
+separate. Existing v1 audit rows are neither rewritten nor re-keyed. Before
+inserting an absent target timestamp, v2 checks whether any v1 audit already
+claims that timestamp; an orphaned legacy audit becomes a conflict, never a
+second audit for the same target timestamp. The MariaDB integration test runs
+the same batch/verification join used by the repository's audit summaries.
+
+Both implementations use the shared session advisory lock
+`loucka_archive_insert_sync`. A lock test holds it as the v1 writer does and
+verifies that v2 fails closed with a zero-second acquisition timeout. The
+database lock serializes processes; the cutover still stops the v1 timer so
+the two generations cannot alternate writes after each releases the lock.
+
+### Scale-test finding and bounded-scan requirement
+
+An isolated MariaDB benchmark (5-minute source cadence, 80 archive columns, rows
+generated in a test-only database; 64 MiB InnoDB buffer pool) measured:
+
+| Source interval | Rows | Preview | Write cycle | Python peak RSS | MariaDB bytes sent delta |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1 month | 8,640 | 1.078 s | 1.480 s | 85.2 MiB | 1.82 MB |
+| 6 months | 52,416 | 6.669 s | 7.470 s | 369.1 MiB | 10.75 MB |
+| 1 year | 105,120 | 13.952 s | 15.745 s | 708.8 MiB | 21.50 MB |
+
+The MariaDB CPU deltas were 0.23, 0.82, and 1.89 seconds; the
+`Handler_read_rnd_next` deltas were 17,757, 105,309, and 210,717; buffer-pool
+physical reads were zero at all three sizes. Process-wide RSS peaks were
+87,256, 377,968, and 725,848 KiB respectively. MariaDB bytes received per
+cycle were 355,131 at each size; bytes sent were 1,816,299, 10,746,607, and
+21,498,335 respectively. Four temporary disk tables were created at each
+size. These global status deltas include both preview and write cycle.
+The benchmark ran on an isolated local server, so timings are comparative,
+not production capacity guarantees. The proposed unit's `MemoryMax=512M` is
+below the measured one-year working set. **Do not activate this full-scan
+implementation under that limit.**
+
+Before operational activation, replace the single unbounded materialization
+with two bounded lanes: (1) a short rolling tail for immediate new inserts,
+and (2) a persistent full-reconcile scan cursor over fixed, non-overlapping
+`dateTime` windows. Each window must atomically persist conflict ledger
+read-back, insert audit, target verification, cycle evidence, and the scan
+cursor before advancing. Keep every conflict indefinitely. After reaching the
+captured high-water timestamp, start a new full sweep from the protected
+fence. A late source row inserted into a previously visited window is found
+on the next sweep; the tail lane is an optimization and is never the sole
+discovery path. The sweep cursor must not be conflated with the insert cursor.
+Add restart, late-arrival, crash-at-window-boundary, and no-missed-conflict
+tests before raising this PR's status from reviewable prototype to deployable.
+
 ## Monitoring
 
 `scripts/archive_sync_split_monitor.py` is read-only and reports source-only
@@ -76,8 +129,10 @@ are alerts for review, never an instruction to change a value.
 `sql/migrations/proposed_archive_sync_split_v2.sql` is proposal-only. Before
 applying it in DEV, the DBA must:
 
-1. Confirm target schema is `loucka_reconstruction`, all five v2 tables are
-   absent or exactly match the proposed definitions, and each is InnoDB.
+1. Confirm target schema is `loucka_reconstruction`, all three v2 tables are
+   absent or exactly match the proposed definitions, and each is InnoDB. Also
+   verify PR #106's canonical v1 cursor/audit/verification tables exist and
+   use InnoDB.
 2. Confirm free space can accommodate at least 2x the estimate of ledger JSON
    plus index overhead and 100 inserted archive rows per transaction.
 3. Confirm the application identity has no global/schema `GRANT OPTION`, no
@@ -103,6 +158,15 @@ meteorological rows.
 2. Preserve the existing v1 unit, timer, cursor, and binaries. Use the existing
    MariaDB backup process; do not create a second backup mechanism. Record its
    restore point and the current unit state.
+   Before installing/starting v2, run `systemctl stop loucka-archive-sync.timer
+   loucka-archive-sync.service`, then `systemctl disable loucka-archive-sync.timer`
+   and `systemctl mask loucka-archive-sync.service`. Confirm `systemctl is-active`
+   reports inactive for both and `pgrep -af 'archive_sync_cli.py.*run-once|archive_sync_writer'`
+   finds no old writer. On a read-only DB session verify
+   `SELECT IS_FREE_LOCK('loucka_archive_insert_sync')=1`; if not free, stop and
+   identify the session with `SHOW FULL PROCESSLIST`. Enable v2 only after this
+   check; the proposed `Conflicts=` is a second guard, not a substitute for
+   stopping the v1 timer.
 3. DBA applies v2 DDL/grants in DEV and verifies every table engine, cursor
    fence, and exact `SHOW GRANTS` output. The API account receives no new rights.
 4. Deploy this source in a versioned release while v1 remains intact. Run
@@ -131,10 +195,13 @@ Run `scripts/test_archive_sync_split_mariadb.sh` where local MariaDB binaries
 and `/opt/meteo-audit/.venv` are installed. It starts an isolated temporary
 server on a private Unix socket and deletes only that temporary datadir when
 finished. CI runs the same integration tests against an ephemeral MariaDB
-11.8 service. Covered cases: NULL-vs-non-NULL conflict with a safe concurrent
-insert; duplicate source timestamp; two simultaneous runners; process restart
-and replay; trigger-induced pre-commit failure; and killing a MariaDB
-transaction connection to verify InnoDB rollback.
+11.8 service. Cases include NULL-vs-non-NULL conflict with safe insert,
+duplicate source timestamp, concurrent v2 runners, v1/v2 advisory-lock
+exclusion, restart and replay, ledger payload and checksum corruption,
+pre-commit rollback, connection loss, repeatable-read source snapshot, and a
+restricted non-admin cycle denied archive DELETE and approval UPDATE. Opt-in
+scale test: `METEO_AUDIT_PERF_TEST=1 METEO_AUDIT_MARIADB_TEST=1
+scripts/test_archive_sync_split_mariadb.sh`.
 
 The separate PR does not alter Meteo_audit PR #106, any production web/API
 configuration, WeeWX, source archive values, or any meteorological approval

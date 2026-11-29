@@ -1,0 +1,12 @@
+[Unit]
+Description=Run split-lane archive synchronizer v2 every five minutes
+
+[Timer]
+OnCalendar=*-*-* *:02/5:00
+AccuracySec=20s
+RandomizedDelaySec=10s
+Persistent=true
+Unit=loucka-archive-sync-v2.service
+
+[Install]
+WantedBy=timers.target
