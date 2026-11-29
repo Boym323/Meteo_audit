@@ -12,6 +12,8 @@ reports/raw/
 # Local audit data packages and value-level finalization exports stay off GitHub.
 *.zip
 *.sqlite
+*.sqlite-wal
+*.sqlite-shm
 FINAL_MIGRATION_MANIFEST_20261117.jsonl
 final_migration_package/MIGRATION_DIFF.csv
 STATISTICAL_PUBLICATION_DECISIONS_V3.json

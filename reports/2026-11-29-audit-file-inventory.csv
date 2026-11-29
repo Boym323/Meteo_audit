@@ -1,0 +1,83 @@
+workspace_category,content_category,extension_category,upstream_git_index_status,file_count,logical_bytes,allocated_bytes,unreadable_hashes
+meteo-audit,archive-or-generated-evidence,.13,no/untracked,2,6833052,4101120,0
+meteo-audit,archive-or-generated-evidence,.bak-20261122-192454,no/untracked,2,2464,9216,0
+meteo-audit,archive-or-generated-evidence,.cfg,no/untracked,1,190,4608,0
+meteo-audit,archive-or-generated-evidence,.csh,no/untracked,1,952,4608,0
+meteo-audit,archive-or-generated-evidence,.csv,no/untracked,431,381770931,76496384,0
+meteo-audit,archive-or-generated-evidence,.csv,yes,302,42649700,7216128,0
+meteo-audit,archive-or-generated-evidence,.diff,no/untracked,1,1848,4608,0
+meteo-audit,archive-or-generated-evidence,.diff,yes,1,1848,4608,0
+meteo-audit,archive-or-generated-evidence,.example,no/untracked,14,5068,64512,0
+meteo-audit,archive-or-generated-evidence,.example,yes,2,190,1024,0
+meteo-audit,archive-or-generated-evidence,.fish,no/untracked,1,2223,4608,0
+meteo-audit,archive-or-generated-evidence,.gz,yes,1,4568685,4456960,0
+meteo-audit,archive-or-generated-evidence,.html,no/untracked,2,8812,17408,0
+meteo-audit,archive-or-generated-evidence,.json,no/untracked,1989,870464107,130296320,0
+meteo-audit,archive-or-generated-evidence,.jsonl,no/untracked,20,528488832,51390464,0
+meteo-audit,archive-or-generated-evidence,.log,no/untracked,152,74206,700416,0
+meteo-audit,archive-or-generated-evidence,.pem,no/untracked,1,297255,233984,0
+meteo-audit,archive-or-generated-evidence,.ps1,no/untracked,1,9031,12800,0
+meteo-audit,archive-or-generated-evidence,.py,no/untracked,1204,9888623,8300544,0
+meteo-audit,archive-or-generated-evidence,.service,no/untracked,6,6622,27648,0
+meteo-audit,archive-or-generated-evidence,.sh,no/untracked,16,62837,90112,0
+meteo-audit,archive-or-generated-evidence,.sha256,no/untracked,71,8131,290304,0
+meteo-audit,archive-or-generated-evidence,.sha256,yes,1,93,512,0
+meteo-audit,archive-or-generated-evidence,.sql,no/untracked,1034,16083473,6992896,0
+meteo-audit,archive-or-generated-evidence,.sqlite,no/untracked,1,1663004672,1359569408,0
+meteo-audit,archive-or-generated-evidence,.timer,no/untracked,6,1346,27648,0
+meteo-audit,archive-or-generated-evidence,.tsv,no/untracked,48,362737,245760,0
+meteo-audit,archive-or-generated-evidence,.typed,no/untracked,14,338,11264,0
+meteo-audit,archive-or-generated-evidence,.zip,no/untracked,114,3403538773,3299750912,0
+meteo-audit,archive-or-generated-evidence,[no extension],no/untracked,19,13754943,8283648,0
+meteo-audit,archive-or-generated-evidence,[no extension],yes,4,934,10240,0
+meteo-audit,documentation,.md,no/untracked,523,2491154,3126784,0
+meteo-audit,documentation,.md,yes,488,3187057,3416064,0
+meteo-audit,documentation,.txt,no/untracked,24,67862,81920,0
+meteo-audit,documentation,.txt,yes,2,52140,25600,0
+meteo-audit,source-code,.json,yes,795,86272210,24802816,0
+meteo-audit,source-code,.py,yes,702,4105574,4230144,0
+meteo-audit,source-code,.sh,yes,2,1727,9216,0
+meteo-audit,source-code,.sql,yes,1010,13392855,6624256,0
+meteo-audit,source-code,.yml,yes,2,920,9216,0
+meteo-audit-artifacts,archive-or-generated-evidence,.csv,no/untracked,216,417249651,131170304,0
+meteo-audit-artifacts,archive-or-generated-evidence,.gz,no/untracked,8,484813880,484970496,0
+meteo-audit-artifacts,archive-or-generated-evidence,.json,no/untracked,101,27291798,10938880,0
+meteo-audit-artifacts,archive-or-generated-evidence,.svg,no/untracked,1,7110,4608,0
+meteo-audit-artifacts,documentation,.txt,no/untracked,1,643,4608,0
+meteo-audit-issue26,archive-or-generated-evidence,.csv,yes,20,13677550,1751040,0
+meteo-audit-issue26,archive-or-generated-evidence,.example,yes,1,95,512,0
+meteo-audit-issue26,archive-or-generated-evidence,.mjs,yes,2,10742,13312,0
+meteo-audit-issue26,archive-or-generated-evidence,.sha256,yes,1,119,4608,0
+meteo-audit-issue26,archive-or-generated-evidence,.svg,yes,4,114920,43008,0
+meteo-audit-issue26,archive-or-generated-evidence,[no extension],no/untracked,1,61,512,0
+meteo-audit-issue26,archive-or-generated-evidence,[no extension],yes,3,1027,9728,0
+meteo-audit-issue26,documentation,.md,yes,94,831753,793600,0
+meteo-audit-issue26,documentation,.txt,yes,3,1763,13824,0
+meteo-audit-issue26,source-code,.json,yes,34,705869,291840,0
+meteo-audit-issue26,source-code,.py,yes,622,3555508,3611648,0
+meteo-audit-issue26,source-code,.sql,yes,1006,13362278,6593536,0
+meteo-audit-issue26,source-code,.yml,yes,6,16088,31744,0
+meteo-pressure-chmi,archive-or-generated-evidence,.csv,no/untracked,365,31173608,6097408,0
+meteo-pressure-chmi,archive-or-generated-evidence,.csv,yes,16,2285553,790528,0
+meteo-pressure-chmi,archive-or-generated-evidence,.example,yes,1,95,512,0
+meteo-pressure-chmi,archive-or-generated-evidence,.json,no/untracked,65,47508397,6173184,0
+meteo-pressure-chmi,archive-or-generated-evidence,.pdf,no/untracked,1,636186,639488,0
+meteo-pressure-chmi,archive-or-generated-evidence,.svg,yes,2,102557,33792,0
+meteo-pressure-chmi,archive-or-generated-evidence,[no extension],no/untracked,1,60,512,0
+meteo-pressure-chmi,archive-or-generated-evidence,[no extension],yes,2,972,9216,0
+meteo-pressure-chmi,documentation,.md,yes,85,753572,715264,0
+meteo-pressure-chmi,source-code,.json,yes,18,467284,173056,0
+meteo-pressure-chmi,source-code,.py,yes,603,3432665,3495424,0
+meteo-pressure-chmi,source-code,.sql,yes,1003,13358671,6579712,0
+meteo-pressure-chmi,source-code,.yml,yes,6,16088,31744,0
+meteo-pressure-whpilot,archive-or-generated-evidence,.csv,yes,18,2304916,820224,0
+meteo-pressure-whpilot,archive-or-generated-evidence,.example,yes,1,95,512,0
+meteo-pressure-whpilot,archive-or-generated-evidence,.svg,yes,2,102557,33792,0
+meteo-pressure-whpilot,archive-or-generated-evidence,[no extension],no/untracked,1,63,512,0
+meteo-pressure-whpilot,archive-or-generated-evidence,[no extension],yes,2,972,9216,0
+meteo-pressure-whpilot,documentation,.md,yes,88,768655,733184,0
+meteo-pressure-whpilot,documentation,.txt,yes,1,341,4608,0
+meteo-pressure-whpilot,source-code,.json,yes,19,468679,177664,0
+meteo-pressure-whpilot,source-code,.py,yes,605,3448391,3508736,0
+meteo-pressure-whpilot,source-code,.sql,yes,1003,13358671,6579712,0
+meteo-pressure-whpilot,source-code,.yml,yes,6,16088,31744,0
