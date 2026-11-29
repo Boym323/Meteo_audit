@@ -1,0 +1,4 @@
+-- READ-ONLY exact source and local reference evidence for candidate timestamps.
+SELECT dateTime,usUnits,`interval`,outTemp,outHumidity,rain,rainRate,windSpeed FROM archive WHERE dateTime IN (1582118100,1582118400,1582118700,1582367700,1582368000,1582368300,1583058900,1583059200,1583059500,1583078100,1583078400,1583078700,1583097300,1583097600,1583097900) ORDER BY dateTime;
+SELECT target.ts,r.observed_at_utc,r.temperature_c,r.relative_humidity_pct FROM (SELECT 1582118400 ts UNION ALL SELECT 1582368000 UNION ALL SELECT 1583059200 UNION ALL SELECT 1583078400 UNION ALL SELECT 1583097600) target LEFT JOIN loucka_reconstruction.reference_observations r ON r.station_id='luhamet_sehradice' AND r.observed_at_utc=target.ts AND r.quality_status='reference_only' AND r.source_resolution='5min' ORDER BY target.ts;
+-- Run each archive-specific source query only against named READ-ONLY Weather MCP databases.
