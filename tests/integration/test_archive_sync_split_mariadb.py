@@ -319,6 +319,70 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         self.assertEqual(self.count(TARGET, AUDIT), 1)
         self.assertEqual(self.count(TARGET, VERIFY), self.count(TARGET, CYCLE))
 
+    def test_reconcile_verifies_both_generations_and_retains_review(self):
+        import json
+        from meteo_audit.archive_sync_reconcile import reconcile
+        from meteo_audit.archive_sync_split import digest
+        # Use the real legacy DDL, not a test-only approximation.
+        admin = db(TARGET)
+        try:
+            with admin.cursor() as cur:
+                with open("sql/migrations/proposed_archive_sync_v1.sql", encoding="utf-8") as f:
+                    statements = "\n".join(line for line in f if not line.lstrip().startswith("--"))
+                for statement in statements.split(";"):
+                    if statement.strip():
+                        cur.execute(statement)
+                for table in ("archive_sync_audit", "archive_sync_verification"):
+                    cur.execute(f"DELETE FROM {table}")
+            admin.commit()
+            ts = PROTECTED_LOWER_BOUND + 300
+            legacy = row(ts, uv=None)
+            self.add_source(row(ts, uv=5), row(ts+300))
+            self.add_target(legacy)
+            # Hash exact DB-normalized row (same representation as v1 adapter).
+            with admin.cursor() as cur:
+                cur.execute("SELECT * FROM archive WHERE dateTime=%s", (ts,))
+                payload = cur.fetchone()
+                cur.execute("""INSERT INTO archive_sync_audit
+                    (batch_id,dateTime,source_schema,target_schema,source_row_sha256,row_json,created_utc)
+                    VALUES ('legacy-fixture',%s,%s,%s,%s,%s,UTC_TIMESTAMP(6))""",
+                    (ts,SOURCE,TARGET,digest(payload),json.dumps(payload)))
+                cur.execute("""INSERT INTO archive_sync_verification
+                    (batch_id,row_count,source_payload_sha256,verified_target_postimage_sha256,verified_utc)
+                    VALUES ('legacy-fixture',1,%s,%s,UTC_TIMESTAMP(6))""", (digest([payload]),digest([payload])))
+            admin.commit()
+            self.run_sync()
+            source, target = db(SOURCE), db(TARGET)
+            try:
+                result = reconcile(source,target,start=ts,end=ts+301)
+                self.assertEqual(result["status"],"REVIEW_REQUIRED")
+                self.assertEqual(result["counts"]["verified_v1_rows"],1)
+                self.assertEqual(result["counts"]["verified_v2_rows"],1)
+                self.assertEqual(result["counts"]["recorded_differences"],1)
+                self.assertEqual(result["counts"].get("missing_or_duplicate_audit",0),0)
+                self.assertEqual(result["counts"].get("invalid_audit",0),0)
+                self.assertEqual(result["counts"].get("source_only",0),0)
+            finally:
+                source.close()
+                target.close()
+            with admin.cursor() as cur:
+                cur.execute("UPDATE archive_sync_verification SET source_payload_sha256=%s WHERE batch_id='legacy-fixture'", ("0"*64,))
+            admin.commit()
+            source,target=db(SOURCE),db(TARGET)
+            try:
+                bad=reconcile(source,target,start=ts,end=ts+301)
+                self.assertEqual(bad["counts"]["invalid_audit"],1)
+                self.assertEqual(bad["counts"]["verified_v2_rows"],1)
+            finally:
+                source.close()
+                target.close()
+        finally:
+            with admin.cursor() as cur:
+                for table in ("archive_sync_audit","archive_sync_verification","archive_sync_cursor"):
+                    cur.execute(f"DROP TABLE IF EXISTS {table}")
+            admin.commit()
+            admin.close()
+
     def test_full_scan_scale_benchmark(self):
         # Synthetic data only: the isolated MariaDB harness creates its own
         # disposable schemas. Exercise full 80-column reads with realistic
