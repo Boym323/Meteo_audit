@@ -191,3 +191,8 @@ This is an incremental Stage N interface: it standardizes offline validation and
 - SHA a počty reprodukuje `scripts/verify_finalization_integrity.py`. Velké hodnotové manifesty, konkordance SQLite a ZIP balíčky zůstávají mimo Git; soupis jejich hashů je v `reports/data/2026-11-22-local-package-integrity.json`.
 - Žádný produkční zápis, WeeWX rebuild ani webový deploy nebyl proveden. Aktuální synchronizační PR a CI: doplnit po dokončení.
 - Podrobnosti: [ověřený report finalizace](reports/2026-11-22-reconstruction-finalization-status.md).
+
+
+## Archive synchronization v2 review
+
+PR #107 carries the bounded FAST/HISTORY archive-sync design, shared v1/v2 audit evidence, protected insert routine, restricted runtime grants, memory-bounded monitor/reconciler, isolated MariaDB regression suite and DEV-only cutover runbook. No live DB schema, service or meteorological values are changed by this PR. See [split-lane implementation and benchmark evidence](docs/archive-sync-split-lane-v2.md) and [unified DBA sequence](docs/archive-sync-dba-unified-pr106-pr107.md).

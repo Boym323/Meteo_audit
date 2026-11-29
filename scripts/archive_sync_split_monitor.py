@@ -15,7 +15,8 @@ def main() -> int:
         print(json.dumps(monitoring_snapshot(
             source, target,
             ("/var/lib/loucka-archive-sync/periodic-reconcile.json",
-             "/var/lib/loucka-archive-sync/periodic-full-reconcile.json")),
+             "/var/lib/loucka-archive-sync/periodic-full-reconcile.json"),
+            state_path="/var/lib/loucka-archive-sync/health.json"),
             ensure_ascii=False, indent=2, default=str))
     finally:
         source.close()

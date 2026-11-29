@@ -11,7 +11,7 @@ Group=loucka
 WorkingDirectory=/opt/meteo-audit/production-archive-sync-v2
 LoadCredential=source.env:/etc/loucka-weather/archive-sync-v2-source.env
 LoadCredential=target.env:/etc/loucka-weather/archive-sync-v2-target.env
-ExecStart=/opt/meteo-audit/production-archive-sync-v2/deploy/archive-sync-v2/run_split_sync_v2.sh
+ExecStart=/usr/bin/bash /opt/meteo-audit/production-archive-sync-v2/deploy/archive-sync-v2/run_split_sync_v2.sh
 TimeoutStartSec=15min
 TimeoutStopSec=30s
 Restart=no
@@ -19,6 +19,7 @@ KillSignal=SIGTERM
 UMask=0077
 StateDirectory=loucka-archive-sync
 StateDirectoryMode=0750
+Environment=LOUCKA_SYNC_LANE=FAST
 Environment=LOUCKA_SYNC_STATE_DIR=/var/lib/loucka-archive-sync
 StandardOutput=journal
 StandardError=journal

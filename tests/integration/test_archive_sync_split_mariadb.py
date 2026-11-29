@@ -12,8 +12,10 @@ import unittest
 import pymysql
 
 from meteo_audit.archive_sync import ARCHIVE_FIELDS, PROTECTED_LOWER_BOUND
-from meteo_audit.archive_sync_split import (AUDIT, CURSOR, CYCLE, LEDGER, SYNC_NAME, VERIFY,
-                                            _plan, preview_cycle, run_cycle)
+from meteo_audit.archive_sync_reconcile import reconcile_full, reconcile_window
+from meteo_audit.archive_sync_split import (AUDIT, CURSOR, CYCLE, CYCLE_CONFLICT, HISTORY_CURSOR, HISTORY_SYNC_NAME,
+                                            LEDGER, SYNC_NAME, VERIFY, _plan, preview_cycle,
+                                            run_cycle, run_history_cycle, monitoring_snapshot)
 
 ENABLED = os.environ.get("METEO_AUDIT_MARIADB_TEST") == "1"
 SOURCE = "pocasi-loucka.eu"
@@ -71,9 +73,6 @@ class SplitSyncMariaDBTests(unittest.TestCase):
                 else:
                     parts.append(f"`{field}` DOUBLE NULL")
             cur.execute(f"CREATE TABLE `{schema}`.`archive` ({','.join(parts)}, PRIMARY KEY (`dateTime`)) ENGINE=InnoDB")
-        cur.execute(f"""CREATE TABLE `{TARGET}`.`archive_sync_cursor` (
-          sync_name VARCHAR(64) NOT NULL PRIMARY KEY,watermark BIGINT UNSIGNED NOT NULL,
-          last_batch_id VARCHAR(128) NULL,updated_utc DATETIME(6) NOT NULL) ENGINE=InnoDB""")
         cur.execute(f"""CREATE TABLE `{TARGET}`.`archive_sync_audit` (
           audit_id BIGINT UNSIGNED NOT NULL AUTO_INCREMENT PRIMARY KEY,batch_id VARCHAR(128) NOT NULL,
           dateTime BIGINT NOT NULL,source_schema VARCHAR(64) NOT NULL,target_schema VARCHAR(64) NOT NULL,
@@ -91,6 +90,15 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         for statement in sql.split(";"):
             if statement.strip():
                 cur.execute(statement)
+        with open("sql/migrations/proposed_archive_sync_split_v2_guard.sql", encoding="utf-8") as guard_file:
+            guard = "\n".join(line for line in guard_file if not line.lstrip().startswith("--"))
+        before, rest = guard.split("DELIMITER //", 1)
+        routine, after = rest.split("END//", 1)
+        for statement in before.split(";"):
+            if statement.strip(): cur.execute(statement)
+        cur.execute(routine.strip() + "\nEND")
+        for statement in after.replace("DELIMITER ;", "").split(";"):
+            if statement.strip(): cur.execute(statement)
         conn.commit()
         cur.close()
         conn.close()
@@ -102,12 +110,14 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         cur.execute("DROP TRIGGER IF EXISTS fail_cycle")
         cur.execute("DROP TRIGGER IF EXISTS corrupt_ledger_payload")
         cur.execute("DROP TRIGGER IF EXISTS corrupt_ledger_hash")
-        for table in (VERIFY, CYCLE, AUDIT, LEDGER):
+        cur.execute("DELETE FROM archive_sync_verification")
+        cur.execute("DELETE FROM archive_sync_audit")
+        for table in (VERIFY, CYCLE_CONFLICT, CYCLE, AUDIT, LEDGER):
             cur.execute(f"DELETE FROM `{table}`")
         cur.execute(f"DELETE FROM `{CURSOR}` WHERE `sync_name`=%s", (SYNC_NAME,))
         cur.execute(f"INSERT INTO `{CURSOR}` (`sync_name`,`watermark`,`updated_utc`) VALUES (%s,%s,UTC_TIMESTAMP(6))", (SYNC_NAME, PROTECTED_LOWER_BOUND))
-        cur.execute("DELETE FROM archive_sync_cursor")
-        cur.execute("INSERT INTO archive_sync_cursor(sync_name,watermark,updated_utc) VALUES ('gw3000-insert-only-v1',%s,UTC_TIMESTAMP(6))", (PROTECTED_LOWER_BOUND,))
+        cur.execute(f"DELETE FROM `{HISTORY_CURSOR}` WHERE sync_name=%s",(HISTORY_SYNC_NAME,))
+        cur.execute(f"INSERT INTO `{HISTORY_CURSOR}` (sync_name,window_start,updated_utc) VALUES (%s,%s,UTC_TIMESTAMP(6))",(HISTORY_SYNC_NAME,PROTECTED_LOWER_BOUND+1))
         cur.execute("DELETE FROM archive")
         target.commit(); cur.close(); target.close()
         source = db(SOURCE)
@@ -130,13 +140,15 @@ class SplitSyncMariaDBTests(unittest.TestCase):
             cur.execute("CREATE USER IF NOT EXISTS 'split_test'@'127.0.0.1'")
             grants = [
                 f"GRANT SELECT ON `{SOURCE}`.archive TO 'split_test'@'127.0.0.1'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.archive TO 'split_test'@'127.0.0.1'",
+                f"GRANT SELECT ON `{TARGET}`.archive TO 'split_test'@'127.0.0.1'",
+                f"GRANT EXECUTE ON PROCEDURE `{TARGET}`.gw3000_insert_split_v2 TO 'split_test'@'127.0.0.1'",
                 f"GRANT SELECT ON `{TARGET}`.{CURSOR} TO 'split_test'@'127.0.0.1'",
-                f"GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON `{TARGET}`.{CURSOR} TO 'split_test'@'127.0.0.1'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{LEDGER} TO 'split_test'@'127.0.0.1'",
+                f"GRANT UPDATE (watermark,last_cycle_id,pending_start,pending_end,updated_utc) ON `{TARGET}`.{CURSOR} TO 'split_test'@'127.0.0.1'",
+                f"GRANT SELECT ON `{TARGET}`.{LEDGER} TO 'split_test'@'127.0.0.1'",
                 f"GRANT UPDATE (last_seen_utc,last_seen_cycle_id,observations) ON `{TARGET}`.{LEDGER} TO 'split_test'@'127.0.0.1'",
                 f"GRANT SELECT,INSERT ON `{TARGET}`.{AUDIT} TO 'split_test'@'127.0.0.1'",
                 f"GRANT SELECT,INSERT ON `{TARGET}`.{VERIFY} TO 'split_test'@'127.0.0.1'",
+                f"GRANT SELECT,INSERT ON `{TARGET}`.{CYCLE_CONFLICT} TO 'split_test'@'127.0.0.1'",
                 f"GRANT SELECT,INSERT ON `{TARGET}`.{CYCLE} TO 'split_test'@'127.0.0.1'",
             ]
             for statement in grants:
@@ -152,23 +164,32 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         ts = PROTECTED_LOWER_BOUND + 250
         self.add_source(row(ts, uv=5))
         self.add_target(row(ts, uv=None))
-        account_host = "localhost" if os.environ.get("METEO_AUDID_MARIADB_SOCKET") else os.environ.get("METEO_TEST_DB_RUNTIME_HOST", "%")
+        account_host = "localhost" if os.environ.get("METEO_AUDID_MARIADB_SOCKET") else os.environ.get("METEO_TEST_DB_RUNTIME_HOST", "127.0.0.1")
         admin = db()
         with admin.cursor() as cur:
             cur.execute(f"CREATE USER 'split_runtime'@'{account_host}' IDENTIFIED BY ''")
             grants = [
                 f"GRANT SELECT ON `{SOURCE}`.archive TO 'split_runtime'@'{account_host}'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.archive TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT ON `{TARGET}`.archive TO 'split_runtime'@'{account_host}'",
+                f"GRANT EXECUTE ON PROCEDURE `{TARGET}`.gw3000_insert_split_v2 TO 'split_runtime'@'{account_host}'",
                 f"GRANT SELECT ON `{TARGET}`.{CURSOR} TO 'split_runtime'@'{account_host}'",
-                f"GRANT SELECT ON `{TARGET}`.archive_sync_cursor TO 'split_runtime'@'{account_host}'",
-                f"GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON `{TARGET}`.{CURSOR} TO 'split_runtime'@'{account_host}'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{LEDGER} TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT ON `{TARGET}`.{HISTORY_CURSOR} TO 'split_runtime'@'{account_host}'",
+                f"GRANT UPDATE (pass_id,window_start,window_end,captured_upper,completed_pass_id,completed_pass_utc,last_cycle_id,updated_utc) ON `{TARGET}`.{HISTORY_CURSOR} TO 'split_runtime'@'{account_host}'",
+                f"GRANT UPDATE (watermark,last_cycle_id,pending_start,pending_end,updated_utc) ON `{TARGET}`.{CURSOR} TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT ON `{TARGET}`.{LEDGER} TO 'split_runtime'@'{account_host}'",
+                f"GRANT INSERT (sync_name,conflict_key,dateTime,reason_code,source_row_sha256,target_row_sha256,last_seen_cycle_id,source_row_json,target_row_json,first_seen_utc,last_seen_utc,observations) ON `{TARGET}`.{LEDGER} TO 'split_runtime'@'{account_host}'",
                 f"GRANT UPDATE (last_seen_utc,last_seen_cycle_id,observations) ON `{TARGET}`.{LEDGER} TO 'split_runtime'@'{account_host}'",
                 f"GRANT SELECT,INSERT ON `{TARGET}`.{AUDIT} TO 'split_runtime'@'{account_host}'",
                 f"GRANT SELECT,INSERT ON `{TARGET}`.{VERIFY} TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT,INSERT ON `{TARGET}`.{CYCLE_CONFLICT} TO 'split_runtime'@'{account_host}'",
                 f"GRANT SELECT,INSERT ON `{TARGET}`.{CYCLE} TO 'split_runtime'@'{account_host}'",
             ]
             for statement in grants: cur.execute(statement)
+            cur.execute(f"SHOW GRANTS FOR 'split_runtime'@'{account_host}'")
+            effective=" ".join(str(v) for r in cur.fetchall() for v in r.values()).upper()
+            self.assertNotIn("GRANT OPTION",effective)
+            self.assertNotIn("INSERT ON `LOUCKA_RECONSTRUCTION`.`ARCHIVE`",effective)
+            self.assertNotIn("UPDATE ON `LOUCKA_RECONSTRUCTION`.`ARCHIVE`",effective)
         admin.commit(); admin.close()
         try:
             src, target = db_as("split_runtime"), db_as("split_runtime")
@@ -182,7 +203,13 @@ class SplitSyncMariaDBTests(unittest.TestCase):
                     with self.assertRaises(pymysql.err.OperationalError):
                         c.execute(f"DELETE FROM `{TARGET}`.archive WHERE dateTime=%s", (ts,))
                     with self.assertRaises(pymysql.err.OperationalError):
+                        c.execute(f"INSERT INTO `{TARGET}`.archive (`dateTime`,`usUnits`,`interval`) VALUES (%s,16,5)", (ts+300,))
+                    with self.assertRaises(pymysql.err.OperationalError):
                         c.execute(f"UPDATE `{TARGET}`.{LEDGER} SET approval_status='APPROVED'")
+                    with self.assertRaises(pymysql.err.OperationalError):
+                        c.execute(f"INSERT INTO `{TARGET}`.{LEDGER} (conflict_key,sync_name,dateTime,reason_code,source_row_sha256,target_row_sha256,last_seen_cycle_id,approval_status,first_seen_utc,last_seen_utc) VALUES (REPEAT('a',64),'x',%s,'x',REPEAT('b',64),REPEAT('c',64),REPEAT('d',64),'APPROVED',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6))", (ts,))
+                    with self.assertRaises(pymysql.err.OperationalError):
+                        c.execute(f"CALL `{TARGET}`.gw3000_insert_split_v2(%s)", (PROTECTED_LOWER_BOUND,))
             finally:
                 src.close(); target.close()
         finally:
@@ -209,59 +236,85 @@ class SplitSyncMariaDBTests(unittest.TestCase):
             conn.commit(); conn.close()
 
     @unittest.skipUnless(os.environ.get("METEO_AUDIT_PERF_TEST") == "1", "opt-in isolated scale benchmark")
-    def test_scale_benchmark_month_half_year_year(self):
+    def test_scale_benchmark_full_pass_month_6mo_1y_5y_and_conflict_heavy(self):
         fields = sorted(ARCHIVE_FIELDS)
-        base = PROTECTED_LOWER_BOUND + 10_000
-        for label, days in (("1_month", 30), ("6_months", 182), ("1_year", 365)):
+        base = PROTECTED_LOWER_BOUND + 1
+        for label, days in (("1_month",30),("6_months",182),("1_year",365),("5_years",1826)):
             with self.subTest(scale=label):
-                for schema, tables in ((SOURCE, ("archive",)),
-                                       (TARGET, ("archive", AUDIT, VERIFY, LEDGER, CYCLE))):
-                    conn = db(schema)
-                    with conn.cursor() as cur:
-                        for table in tables: cur.execute(f"DELETE FROM `{table}`")
-                        if schema == TARGET:
-                            cur.execute(f"DELETE FROM `{CURSOR}` WHERE sync_name=%s", (SYNC_NAME,))
-                            cur.execute(f"INSERT INTO `{CURSOR}` (sync_name,watermark,updated_utc) VALUES (%s,%s,UTC_TIMESTAMP(6))", (SYNC_NAME,PROTECTED_LOWER_BOUND))
-                    conn.commit(); conn.close()
-                n = days * 288
-                conn = db(SOURCE)
+                self._clear_perf_data()
+                count = days * 288
+                source = db(SOURCE)
                 names = ",".join(f"`{f}`" for f in fields)
-                expressions = []
-                for f in fields:
-                    expressions.append(f"({base}+seq.n*300)" if f == "dateTime" else "16" if f == "usUnits" else "5" if f == "interval" else "13.5" if f == "outTemp" else "2.0" if f == "UV" else "NULL")
-                conn.begin()
-                with conn.cursor() as cur:
+                expressions = [f"({base}+seq.n*300)" if f == "dateTime" else "16" if f == "usUnits" else "5" if f == "interval" else "13.5" if f == "outTemp" else "2.0" if f == "UV" else "NULL" for f in fields]
+                with source.cursor() as cur:
                     cur.execute("CREATE TEMPORARY TABLE digits (d INT PRIMARY KEY) ENGINE=MEMORY")
                     cur.executemany("INSERT INTO digits(d) VALUES (%s)", [(i,) for i in range(10)])
-                    cur.execute(f"INSERT INTO `{SOURCE}`.archive ({names}) SELECT {','.join(expressions)} FROM (SELECT d0.d+10*d1.d+100*d2.d+1000*d3.d+10000*d4.d+100000*d5.d AS n FROM digits d0 CROSS JOIN digits d1 CROSS JOIN digits d2 CROSS JOIN digits d3 CROSS JOIN digits d4 CROSS JOIN digits d5) seq WHERE seq.n < %s", (n,))
-                conn.commit(); conn.close()
-                status = db()
+                    seq="SELECT d0.d+10*d1.d+100*d2.d+1000*d3.d+10000*d4.d+100000*d5.d AS n FROM digits d0 CROSS JOIN digits d1 CROSS JOIN digits d2 CROSS JOIN digits d3 CROSS JOIN digits d4 CROSS JOIN digits d5"
+                    cur.execute(f"INSERT INTO `{SOURCE}`.archive ({names}) SELECT {','.join(expressions)} FROM ({seq}) seq WHERE seq.n < %s", (count,))
+                source.commit(); source.close()
+                target=db(TARGET)
+                with target.cursor() as cur:
+                    cur.execute(f"INSERT INTO `{TARGET}`.archive ({names}) SELECT {names} FROM `{SOURCE}`.archive")
+                    cur.execute(f"UPDATE `{TARGET}`.archive SET UV=NULL WHERE MOD(dateTime-%s,86400)=0", (base,))
+                target.commit(); target.close()
+                status=db()
                 with status.cursor() as cur:
-                    cur.execute("SHOW GLOBAL STATUS WHERE Variable_name IN ('Bytes_received','Bytes_sent','Handler_read_rnd_next','Innodb_rows_read','Innodb_rows_inserted','Innodb_buffer_pool_reads','Innodb_data_reads','Innodb_data_writes','Created_tmp_disk_tables')")
-                    before = {r["Variable_name"]: int(r["Value"]) for r in cur.fetchall()}
-                    cur.execute("SHOW VARIABLES LIKE 'pid_file'"); pid_file = cur.fetchone()["Value"]
-                with open(pid_file,encoding="ascii") as f: mariadb_pid = int(f.read().strip())
-                cpu_before = self.process_cpu_seconds(mariadb_pid)
-                status.close()
-                started = time.perf_counter()
-                preview = self.run_preview()
-                preview_seconds = time.perf_counter() - started
-                started = time.perf_counter(); outcome = self.run_sync(); cycle_seconds = time.perf_counter() - started
-                status = db()
+                    cur.execute("SHOW GLOBAL STATUS WHERE Variable_name IN ('Bytes_received','Bytes_sent','Innodb_rows_read','Innodb_rows_inserted','Innodb_buffer_pool_reads','Innodb_data_reads','Innodb_data_writes','Innodb_row_lock_waits','Innodb_row_lock_time','Created_tmp_disk_tables')")
+                    before={r["Variable_name"]:int(r["Value"]) for r in cur.fetchall()}
+                    cur.execute("SHOW VARIABLES LIKE 'pid_file'"); pid_path=cur.fetchone()["Value"]
+                with open(pid_path,encoding="ascii") as pid_f: pid=int(pid_f.read().strip())
+                cpu0=self.process_cpu_seconds(pid); status.close(); started=time.perf_counter(); cycles=0; max_examined=0; max_conflicts=0; max_tx=0; max_cycle_s=0.0; rss=0
+                while True:
+                    cycle_start=time.perf_counter(); outcome=self.run_sync(lane="HISTORY",window_days=7); cycle_s=time.perf_counter()-cycle_start
+                    cycles+=1; max_examined=max(max_examined,outcome["source_rows_examined"]); max_conflicts=max(max_conflicts,outcome["transaction_conflicts"]); max_tx=max(max_tx,outcome["inserted"]+outcome["transaction_conflicts"]); max_cycle_s=max(max_cycle_s,cycle_s); rss=max(rss,outcome["peak_rss_bytes"])
+                    if outcome["history_pass_completed"]: break
+                    self.assertLessEqual(cycles,days//7+3,"historical pass failed to advance")
+                total_s=time.perf_counter()-started
+                status=db()
                 with status.cursor() as cur:
-                    cur.execute("SHOW GLOBAL STATUS WHERE Variable_name IN ('Bytes_received','Bytes_sent','Handler_read_rnd_next','Innodb_rows_read','Innodb_rows_inserted','Innodb_buffer_pool_reads','Innodb_data_reads','Innodb_data_writes','Created_tmp_disk_tables')")
-                    after = {r["Variable_name"]: int(r["Value"]) for r in cur.fetchall()}
-                cpu_after = self.process_cpu_seconds(mariadb_pid)
+                    cur.execute("SHOW GLOBAL STATUS WHERE Variable_name IN ('Bytes_received','Bytes_sent','Innodb_rows_read','Innodb_rows_inserted','Innodb_buffer_pool_reads','Innodb_data_reads','Innodb_data_writes','Innodb_row_lock_waits','Innodb_row_lock_time','Created_tmp_disk_tables')")
+                    after={r["Variable_name"]:int(r["Value"]) for r in cur.fetchall()}
                 status.close()
-                print("SPLIT_SYNC_BENCHMARK " + json.dumps({"scale":label,"rows":n,"preview_seconds":round(preview_seconds,3),
-                    "write_cycle_seconds":round(cycle_seconds,3),"python_peak_tracemalloc_bytes":None,
-                    "process_peak_rss_kib":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-                    "preview_rows":preview["captured_source_rows"],"inserted_this_cycle":outcome["inserted"],
-                    "source_only_backlog":outcome["source_only_backlog"],
-                    "mariadb_cpu_seconds":round(cpu_after-cpu_before,3),
-                    "mariadb_global_status_delta":{k:after.get(k,0)-before.get(k,0) for k in after}},sort_keys=True),flush=True)
-                self.assertEqual(preview["captured_source_rows"], n)
-                self.assertEqual(outcome["inserted"], min(n,100))
+                target=db(TARGET)
+                with target.cursor() as cur:
+                    cur.execute(f"SELECT COUNT(*) n FROM `{TARGET}`.`{LEDGER}` WHERE resolution_status='OPEN'"); conflicts=int(cur.fetchone()["n"])
+                target.close()
+                cpu1=self.process_cpu_seconds(pid)
+                report={"scale":label,"source_rows":count,"historical_cycles":cycles,"full_pass_seconds":round(total_s,3),"max_cycle_seconds":round(max_cycle_s,3),"peak_rss_bytes":rss,"max_window_rows":max_examined,"max_transaction_records":max_tx,"max_conflicts_in_window":max_conflicts,"open_conflicts":conflicts,"mariadb_cpu_seconds":round(cpu1-cpu0,3),"status_delta":{k:after.get(k,0)-before.get(k,0) for k in after}}
+                print("SPLIT_SYNC_FULL_PASS_BENCHMARK "+json.dumps(report,sort_keys=True),flush=True)
+                self.assertLess(rss,128*1024*1024,"bounded history cycle exceeded 128 MiB")
+                self.assertEqual(conflicts,days)
+                rs,rt=db(SOURCE),db(TARGET); reconcile_started=time.perf_counter()
+                try: reconciliation=reconcile_full(rs,rt,PROTECTED_LOWER_BOUND+1,base+count*300,7)
+                finally: rs.close();rt.close()
+                reconcile_seconds=time.perf_counter()-reconcile_started
+                print("SPLIT_SYNC_RECONCILE_BENCHMARK "+json.dumps({"scale":label,"windows":reconciliation["windows"],"seconds":round(reconcile_seconds,3),"source_rows":reconciliation["source_rows"],"target_rows":reconciliation["target_rows"],"conflicts_checked":reconciliation["detected_conflicts"],"unledgered_conflicts":reconciliation["unledgered_conflicts"],"sync_process_peak_rss_bytes":resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024},sort_keys=True),flush=True)
+                self.assertEqual(reconciliation["status"],"PASS",reconciliation)
+                self.assertEqual(reconciliation["source_rows"],count)
+        # Deliberately conflict every five-minute row in a single bounded week.
+        self._clear_perf_data(); count=7*288; source=db(SOURCE)
+        names=",".join(f"`{f}`" for f in fields); expressions=[f"({base}+seq.n*300)" if f=="dateTime" else "16" if f=="usUnits" else "5" if f=="interval" else "13.5" if f=="outTemp" else "2.0" if f=="UV" else "NULL" for f in fields]
+        with source.cursor() as cur:
+            cur.execute("CREATE TEMPORARY TABLE digits (d INT PRIMARY KEY) ENGINE=MEMORY"); cur.executemany("INSERT INTO digits(d) VALUES (%s)",[(i,) for i in range(10)])
+            seq="SELECT d0.d+10*d1.d+100*d2.d+1000*d3.d+10000*d4.d+100000*d5.d AS n FROM digits d0 CROSS JOIN digits d1 CROSS JOIN digits d2 CROSS JOIN digits d3 CROSS JOIN digits d4 CROSS JOIN digits d5"
+            cur.execute(f"INSERT INTO `{SOURCE}`.archive ({names}) SELECT {','.join(expressions)} FROM ({seq}) seq WHERE seq.n < %s",(count,))
+        source.commit();source.close();target=db(TARGET)
+        with target.cursor() as cur:
+            cur.execute(f"INSERT INTO `{TARGET}`.archive ({names}) SELECT {names} FROM `{SOURCE}`.archive")
+            cur.execute(f"UPDATE `{TARGET}`.archive SET UV=NULL")
+        target.commit();target.close();t0=time.perf_counter();heavy=self.run_sync(lane="HISTORY")
+        print("SPLIT_SYNC_CONFLICT_HEAVY_BENCHMARK "+json.dumps({"rows":count,"seconds":round(time.perf_counter()-t0,3),"peak_rss_bytes":heavy["peak_rss_bytes"],"conflicts":heavy["conflicts_recorded"],"max_transaction_records":heavy["transaction_conflicts"]},sort_keys=True),flush=True)
+        self.assertEqual(heavy["conflicts_recorded"],count);self.assertLess(heavy["peak_rss_bytes"],128*1024*1024)
+
+    def _clear_perf_data(self):
+        for schema,tables in ((SOURCE,("archive",)),(TARGET,("archive",AUDIT,VERIFY,LEDGER,CYCLE_CONFLICT,CYCLE))):
+            conn=db(schema)
+            with conn.cursor() as cur:
+                for table in tables:cur.execute(f"DELETE FROM `{table}`")
+                if schema==TARGET:
+                    cur.execute(f"UPDATE `{CURSOR}` SET watermark=%s,last_cycle_id=NULL,pending_start=NULL,pending_end=NULL,updated_utc=UTC_TIMESTAMP(6) WHERE sync_name=%s",(PROTECTED_LOWER_BOUND,SYNC_NAME))
+                    cur.execute(f"UPDATE `{HISTORY_CURSOR}` SET pass_id=NULL,window_start=%s,window_end=NULL,captured_upper=NULL,completed_pass_id=NULL,completed_pass_utc=NULL,last_cycle_id=NULL,updated_utc=UTC_TIMESTAMP(6) WHERE sync_name=%s",(PROTECTED_LOWER_BOUND+1,HISTORY_SYNC_NAME))
+            conn.commit();conn.close()
 
     def run_preview(self):
         source, target = db(SOURCE), db(TARGET)
@@ -344,6 +397,152 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         self.assertEqual(second["inserted"], 0)
         self.assertEqual(self.count(TARGET, "archive"), 2)
         self.assertEqual(self.count(TARGET, LEDGER), 1)
+        src, dst = db(SOURCE), db(TARGET)
+        try:
+            reconciled = reconcile_window(src, dst, conflict_ts, safe_ts + 300)
+        finally: src.close(); dst.close()
+        self.assertEqual(reconciled["status"], "PASS", reconciled)
+        self.assertEqual(reconciled["unledgered_conflicts"], 0)
+
+    def test_history_finds_delayed_row_outside_fast_window(self):
+        old_ts = PROTECTED_LOWER_BOUND + 300
+        recent_ts = old_ts + 90_000
+        self.add_source(row(old_ts), row(recent_ts))
+        fast = self.run_sync()
+        self.assertEqual(fast["inserted"], 1)
+        self.assertEqual(self.count(TARGET, "archive"), 1)
+        hist = self.run_sync(lane="HISTORY", window_days=1)
+        self.assertEqual(hist["inserted"], 1)
+        self.assertEqual(self.count(TARGET, "archive"), 2)
+        self.assertEqual(self.count(TARGET, AUDIT), 2)
+
+    def test_history_batches_more_than_100_and_resumes_after_restart(self):
+        base = PROTECTED_LOWER_BOUND + 100
+        self.add_source(*(row(base + i * 300) for i in range(150)))
+        first = self.run_sync(lane="HISTORY")
+        self.assertEqual((first["inserted"], first["source_only_backlog"]), (100, 50))
+        c = db(TARGET)
+        with c.cursor() as cur:
+            cur.execute(f"SELECT pass_id,window_start FROM `{HISTORY_CURSOR}` WHERE sync_name=%s", (HISTORY_SYNC_NAME,))
+            state = cur.fetchone()
+        c.close()
+        second = self.run_sync(lane="HISTORY")
+        self.assertEqual((second["inserted"], second["source_only_backlog"]), (50, 0))
+        c = db(TARGET)
+        with c.cursor() as cur:
+            cur.execute(f"SELECT pass_id,window_start,completed_pass_id FROM `{HISTORY_CURSOR}` WHERE sync_name=%s", (HISTORY_SYNC_NAME,))
+            resumed = cur.fetchone()
+        c.close()
+        self.assertIsNone(resumed["pass_id"])
+        self.assertEqual(resumed["completed_pass_id"], state["pass_id"])
+        self.assertEqual(second["pass_id"], state["pass_id"])
+        self.assertEqual(resumed["window_start"], PROTECTED_LOWER_BOUND + 1)
+        self.assertEqual(self.count(TARGET, "archive"), 150)
+
+    def test_fast_and_history_lanes_share_one_writer_lock_and_evidence(self):
+        self.add_source(row(PROTECTED_LOWER_BOUND + 1400))
+        results, errors = [], []
+        barrier = threading.Barrier(2)
+        def worker(lane):
+            source, target = db(SOURCE), db(TARGET)
+            try:
+                barrier.wait(timeout=5)
+                results.append(run_cycle(source, target, lane=lane))
+            except Exception as exc: errors.append(exc)
+            finally: source.close(); target.close()
+        threads = [threading.Thread(target=worker, args=(lane,)) for lane in ("FAST", "HISTORY")]
+        for thread in threads: thread.start()
+        for thread in threads: thread.join(10)
+        self.assertFalse(errors)
+        self.assertEqual(sum(x["inserted"] for x in results), 1)
+        self.assertEqual(self.count(TARGET, "archive"), 1)
+        self.assertEqual(self.count(TARGET, AUDIT), 1)
+
+    def test_conflict_heavy_window_and_reconcile_are_bounded(self):
+        base=PROTECTED_LOWER_BOUND+100;fields=sorted(ARCHIVE_FIELDS)
+        source=db(SOURCE);target=db(TARGET)
+        values=[]
+        for i in range(7*288):
+            r=row(base+i*300,uv=2.0);values.append(tuple(r[f] for f in fields))
+        sql=f"INSERT INTO archive ({','.join(f'`{f}`' for f in fields)}) VALUES ({','.join(['%s']*len(fields))})"
+        with source.cursor() as cur:cur.executemany(sql,values)
+        source.commit()
+        target_values=[]
+        for vals in values:
+            r=dict(zip(fields,vals));r["UV"]=None;target_values.append(tuple(r[f] for f in fields))
+        with target.cursor() as cur:cur.executemany(sql,target_values)
+        target.commit();source.close();target.close()
+        outcome=self.run_sync(lane="HISTORY")
+        self.assertEqual(outcome["conflicts_recorded"],7*288)
+        self.assertLess(outcome["peak_rss_bytes"],128*1024*1024)
+        source,target=db(SOURCE),db(TARGET)
+        try:reconciled=reconcile_window(source,target,base,base+(7*288-1)*300+1)
+        finally:source.close();target.close()
+        self.assertEqual(reconciled["status"],"PASS",reconciled)
+        self.assertEqual(reconciled["detected_conflicts"],7*288)
+        self.assertEqual(reconciled["unledgered_conflicts"],0)
+
+    def test_monitoring_is_aggregate_only_and_reports_lane_health(self):
+        ts=PROTECTED_LOWER_BOUND+1390
+        self.add_source(row(ts,uv=4));self.add_target(row(ts,uv=None))
+        self.run_sync(lane="FAST")
+        self.run_sync(lane="HISTORY")
+        source,target=db(SOURCE),db(TARGET)
+        try:
+            snapshot=monitoring_snapshot(source,target,state_path=None)
+        finally:source.close();target.close()
+        self.assertEqual(snapshot["source_only_backlog"],0)
+        self.assertGreaterEqual(snapshot["fast_cursor_age_seconds"],0)
+        self.assertEqual(snapshot["history_pass_percent"],100.0)
+        self.assertEqual(snapshot["open_conflicts"],1)
+        self.assertEqual(snapshot["cycles_recorded"],2)
+        self.assertIsNotNone(snapshot["last_cycle_utc"])
+        self.assertGreaterEqual(snapshot["max_cycle_rss_bytes"],0)
+
+    def test_cross_lane_repeated_conflict_keeps_both_cycle_proofs(self):
+        ts=PROTECTED_LOWER_BOUND+1420
+        self.add_source(row(ts,uv=6));self.add_target(row(ts,uv=None))
+        fast=self.run_sync(lane="FAST")
+        history=self.run_sync(lane="HISTORY")
+        self.assertEqual((fast["conflicts_recorded"],history["conflicts_recorded"]),(1,1))
+        c=db(TARGET)
+        with c.cursor() as cur:
+            cur.execute(f"SELECT COUNT(*) n FROM `{CYCLE_CONFLICT}` WHERE conflict_key=(SELECT conflict_key FROM `{LEDGER}` WHERE dateTime=%s)",(ts,))
+            self.assertEqual(cur.fetchone()["n"],2)
+        c.close()
+        self.assertEqual(self.run_sync(lane="FAST")["status"],"CONFLICTS_RECORDED")
+        self.assertEqual(self.run_sync(lane="HISTORY")["status"],"CONFLICTS_RECORDED")
+        self.assertEqual(self.count(TARGET,LEDGER),1)
+
+    def test_cursor_corruption_fails_closed_before_new_write(self):
+        self.add_source(row(PROTECTED_LOWER_BOUND + 1450))
+        self.run_sync()
+        c = db(TARGET)
+        with c.cursor() as cur:
+            cur.execute(f"UPDATE `{CURSOR}` SET watermark=watermark+300 WHERE sync_name=%s", (SYNC_NAME,))
+        c.commit(); c.close()
+        self.add_source(row(PROTECTED_LOWER_BOUND + 1750))
+        with self.assertRaisesRegex(Exception, "cursor and last cycle watermark disagree"):
+            self.run_sync()
+        self.assertEqual(self.count(TARGET, "archive"), 1)
+
+    def test_commit_ack_loss_is_safe_to_retry(self):
+        self.add_source(row(PROTECTED_LOWER_BOUND + 1770))
+        class LostAck:
+            def __init__(self, wrapped): self.wrapped=wrapped; self.once=True
+            def __getattr__(self, name): return getattr(self.wrapped,name)
+            def commit(self):
+                self.wrapped.commit()
+                if self.once: self.once=False; raise OSError("simulated lost commit acknowledgement")
+        source,target=db(SOURCE),db(TARGET)
+        try:
+            with self.assertRaisesRegex(OSError,"lost commit acknowledgement"):
+                run_cycle(source,LostAck(target))
+        finally: source.close(); target.close()
+        self.assertEqual(self.count(TARGET,"archive"),1)
+        self.assertEqual(self.count(TARGET,AUDIT),1)
+        self.assertEqual(self.run_sync()["inserted"],0)
+        self.assertEqual(self.count(TARGET,"archive"),1)
 
     def test_duplicate_source_is_conflict_and_not_inserted(self):
         a, b = row(PROTECTED_LOWER_BOUND+600), row(PROTECTED_LOWER_BOUND+600, temp=14)
@@ -445,6 +644,10 @@ class SplitSyncMariaDBTests(unittest.TestCase):
             cur.execute(f"SELECT COUNT(*) AS n FROM `{AUDIT}` WHERE batch_id LIKE 'gw3000-continuous-v2-%'")
             self.assertEqual(cur.fetchone()["n"],1)
         conn.close()
+        src,dst=db(SOURCE),db(TARGET)
+        try: reconciliation=reconcile_window(src,dst,PROTECTED_LOWER_BOUND+1499,PROTECTED_LOWER_BOUND+1801)
+        finally: src.close();dst.close()
+        self.assertEqual(reconciliation["status"],"PASS",reconciliation)
 
     def test_connection_loss_during_transaction_rolls_back(self):
         ts = PROTECTED_LOWER_BOUND + 1800

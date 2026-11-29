@@ -21,4 +21,5 @@ set +a
 
 export SOURCE_DB_PORT="${SOURCE_DB_PORT:-3306}" TARGET_DB_PORT="${TARGET_DB_PORT:-3306}"
 export PYTHONPATH=/opt/meteo-audit/production-archive-sync-v2/src
-exec /opt/meteo-audit/.venv/bin/python /opt/meteo-audit/production-archive-sync-v2/scripts/archive_sync_split_cli.py run-once
+lane="${LOUCKA_SYNC_LANE:-FAST}"
+exec /opt/meteo-audit/.venv/bin/python /opt/meteo-audit/production-archive-sync-v2/scripts/archive_sync_split_cli.py run-once --lane "$lane" --window-days "${LOUCKA_SYNC_HISTORY_WINDOW_DAYS:-7}"
