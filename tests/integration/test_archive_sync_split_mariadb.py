@@ -152,20 +152,21 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         ts = PROTECTED_LOWER_BOUND + 250
         self.add_source(row(ts, uv=5))
         self.add_target(row(ts, uv=None))
+        account_host = "localhost" if os.environ.get("METEO_AUDID_MARIADB_SOCKET") else os.environ.get("METEO_TEST_DB_RUNTIME_HOST", "%")
         admin = db()
         with admin.cursor() as cur:
-            cur.execute("CREATE USER 'split_runtime'@'localhost' IDENTIFIED BY ''")
+            cur.execute(f"CREATE USER 'split_runtime'@'{account_host}' IDENTIFIED BY ''")
             grants = [
-                f"GRANT SELECT ON `{SOURCE}`.archive TO 'split_runtime'@'localhost'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.archive TO 'split_runtime'@'localhost'",
-                f"GRANT SELECT ON `{TARGET}`.{CURSOR} TO 'split_runtime'@'localhost'",
-                f"GRANT SELECT ON `{TARGET}`.archive_sync_cursor TO 'split_runtime'@'localhost'",
-                f"GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON `{TARGET}`.{CURSOR} TO 'split_runtime'@'localhost'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{LEDGER} TO 'split_runtime'@'localhost'",
-                f"GRANT UPDATE (last_seen_utc,last_seen_cycle_id,observations) ON `{TARGET}`.{LEDGER} TO 'split_runtime'@'localhost'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{AUDIT} TO 'split_runtime'@'localhost'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{VERIFY} TO 'split_runtime'@'localhost'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{CYCLE} TO 'split_runtime'@'localhost'",
+                f"GRANT SELECT ON `{SOURCE}`.archive TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT,INSERT ON `{TARGET}`.archive TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT ON `{TARGET}`.{CURSOR} TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT ON `{TARGET}`.archive_sync_cursor TO 'split_runtime'@'{account_host}'",
+                f"GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON `{TARGET}`.{CURSOR} TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT,INSERT ON `{TARGET}`.{LEDGER} TO 'split_runtime'@'{account_host}'",
+                f"GRANT UPDATE (last_seen_utc,last_seen_cycle_id,observations) ON `{TARGET}`.{LEDGER} TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT,INSERT ON `{TARGET}`.{AUDIT} TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT,INSERT ON `{TARGET}`.{VERIFY} TO 'split_runtime'@'{account_host}'",
+                f"GRANT SELECT,INSERT ON `{TARGET}`.{CYCLE} TO 'split_runtime'@'{account_host}'",
             ]
             for statement in grants: cur.execute(statement)
         admin.commit(); admin.close()
@@ -186,7 +187,7 @@ class SplitSyncMariaDBTests(unittest.TestCase):
                 src.close(); target.close()
         finally:
             admin = db()
-            with admin.cursor() as cur: cur.execute("DROP USER IF EXISTS 'split_runtime'@'localhost'")
+            with admin.cursor() as cur: cur.execute(f"DROP USER IF EXISTS 'split_runtime'@'{account_host}'")
             admin.commit(); admin.close()
 
     def test_written_ledger_payload_and_checksum_are_verified_precommit(self):
