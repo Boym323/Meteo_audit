@@ -17,11 +17,11 @@ SOURCE = "pocasi-loucka.eu"
 TARGET = "loucka_reconstruction"
 
 
-def db(database: str | None = None):
+def db(database: str | None = None, *, user: str | None = None):
     kwargs = {"charset": "utf8mb4", "autocommit": False,
               "cursorclass": pymysql.cursors.DictCursor,
-              "user": os.environ.get("METEO_TEST_DB_USER", "root")}
-    kwargs["pass" + "word"] = os.environ.get("METEO_TEST_DB_PASSWORD", "")
+              "user": user or os.environ.get("METEO_TEST_DB_USER", "root")}
+    kwargs["pass" + "word"] = "" if user else os.environ.get("METEO_TEST_DB_PASSWORD", "")
     if os.environ.get("METEO_AUDID_MARIADB_SOCKET"):
         kwargs["unix_socket"] = os.environ["METEO_AUDID_MARIADB_SOCKET"]
     else:
@@ -71,6 +71,7 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         cur = target.cursor()
         cur.execute("DROP TRIGGER IF EXISTS wait_cycle")
         cur.execute("DROP TRIGGER IF EXISTS fail_cycle")
+        cur.execute("DROP TRIGGER IF EXISTS corrupt_ledger")
         for table in (VERIFY, CYCLE, AUDIT, LEDGER):
             cur.execute(f"DELETE FROM `{table}`")
         cur.execute(f"DELETE FROM `{CURSOR}` WHERE `sync_name`=%s", (SYNC_NAME,))
@@ -91,29 +92,98 @@ class SplitSyncMariaDBTests(unittest.TestCase):
                 cur.execute(sql, tuple(r[f] for f in fields))
         conn.commit(); conn.close()
 
-    def test_proposed_limited_grants_are_valid_without_grant_option(self):
-        conn = db()
+    def test_proposed_limited_grants_and_real_runtime(self):
+        # Use the identical restricted account for both connections, matching
+        # the DBA proposal. Socket and TCP integration runners differ.
+        host = "localhost" if os.environ.get("METEO_AUDID_MARIADB_SOCKET") else "127.0.0.1"
+        principal = f"'split_test'@'{host}'"
+        admin = db()
+        try:
+            with admin.cursor() as cur:
+                cur.execute(f"DROP USER IF EXISTS {principal}")
+                cur.execute(f"CREATE USER {principal}")
+                grants = [
+                    f"GRANT SELECT ON `{SOURCE}`.archive TO {principal}",
+                    f"GRANT SELECT,INSERT ON `{TARGET}`.archive TO {principal}",
+                    f"GRANT SELECT ON `{TARGET}`.{CURSOR} TO {principal}",
+                    f"GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON `{TARGET}`.{CURSOR} TO {principal}",
+                    f"GRANT SELECT,INSERT ON `{TARGET}`.{LEDGER} TO {principal}",
+                    f"GRANT UPDATE (last_seen_utc,last_seen_cycle_id,observations) ON `{TARGET}`.{LEDGER} TO {principal}",
+                    f"GRANT SELECT,INSERT ON `{TARGET}`.{AUDIT} TO {principal}",
+                    f"GRANT SELECT,INSERT ON `{TARGET}`.{VERIFY} TO {principal}",
+                    f"GRANT SELECT,INSERT ON `{TARGET}`.{CYCLE} TO {principal}",
+                ]
+                for statement in grants:
+                    cur.execute(statement)
+                cur.execute(f"SHOW GRANTS FOR {principal}")
+                effective = " ".join(str(v) for r in cur.fetchall() for v in r.values()).upper()
+                self.assertNotIn("GRANT OPTION", effective)
+            admin.commit()
+            ts = PROTECTED_LOWER_BOUND + 300
+            self.add_source(row(ts, uv=5), row(ts+300))
+            self.add_target(row(ts, uv=None))
+            source, target = db(SOURCE, user="split_test"), db(TARGET, user="split_test")
+            try:
+                result = run_cycle(source, target)
+                self.assertEqual((result["inserted"], result["conflicts_recorded"]), (1, 1))
+                self.assertEqual(run_cycle(source, target)["inserted"], 0)
+                for statement in (
+                    "UPDATE archive SET UV=1 WHERE dateTime=0",
+                    "DELETE FROM archive WHERE dateTime=0",
+                    f"UPDATE {LEDGER} SET approval_status='APPROVED' WHERE dateTime=0",
+                    "CREATE TABLE forbidden_ddl (id INT)",
+                    f"UPDATE `{SOURCE}`.archive SET UV=1 WHERE dateTime=0",
+                ):
+                    with target.cursor() as cur:
+                        with self.assertRaises(pymysql.MySQLError):
+                            cur.execute(statement)
+                    target.rollback()
+            finally:
+                source.close()
+                target.close()
+        finally:
+            with admin.cursor() as cur:
+                cur.execute(f"DROP USER IF EXISTS {principal}")
+            admin.commit()
+            admin.close()
+
+    def test_corrupted_ledger_fails_before_commit(self):
+        ts = PROTECTED_LOWER_BOUND + 300
+        self.add_source(row(ts, uv=5), row(ts+300))
+        self.add_target(row(ts, uv=None))
+        conn = db(TARGET)
         with conn.cursor() as cur:
-            cur.execute("CREATE USER IF NOT EXISTS 'split_test'@'127.0.0.1'")
-            grants = [
-                f"GRANT SELECT ON `{SOURCE}`.archive TO 'split_test'@'127.0.0.1'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.archive TO 'split_test'@'127.0.0.1'",
-                f"GRANT SELECT ON `{TARGET}`.{CURSOR} TO 'split_test'@'127.0.0.1'",
-                f"GRANT UPDATE (watermark,last_cycle_id,updated_utc) ON `{TARGET}`.{CURSOR} TO 'split_test'@'127.0.0.1'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{LEDGER} TO 'split_test'@'127.0.0.1'",
-                f"GRANT UPDATE (last_seen_utc,last_seen_cycle_id,observations) ON `{TARGET}`.{LEDGER} TO 'split_test'@'127.0.0.1'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{AUDIT} TO 'split_test'@'127.0.0.1'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{VERIFY} TO 'split_test'@'127.0.0.1'",
-                f"GRANT SELECT,INSERT ON `{TARGET}`.{CYCLE} TO 'split_test'@'127.0.0.1'",
-            ]
-            for statement in grants:
-                cur.execute(statement)
-            cur.execute("SHOW GRANTS FOR 'split_test'@'127.0.0.1'")
-            effective = " ".join(str(value) for row_ in cur.fetchall() for value in row_.values()).upper()
-            self.assertNotIn("GRANT OPTION", effective)
-            self.assertNotIn("UPDATE ON `LOUCKA_RECONSTRUCTION`.`ARCHIVE`", effective)
-            cur.execute("DROP USER 'split_test'@'127.0.0.1'")
-        conn.commit(); conn.close()
+            cur.execute(f"CREATE TRIGGER corrupt_ledger BEFORE INSERT ON {LEDGER} FOR EACH ROW SET NEW.source_row_json='{{}}'")
+        conn.commit()
+        conn.close()
+        with self.assertRaisesRegex(Exception, "conflict ledger checksum/count mismatch"):
+            self.run_sync()
+        self.assertEqual(self.count(TARGET, "archive"), 1)
+        for table in (LEDGER, AUDIT, VERIFY, CYCLE):
+            self.assertEqual(self.count(TARGET, table), 0)
+        conn = db(TARGET)
+        with conn.cursor() as cur:
+            cur.execute(f"SELECT watermark,last_cycle_id FROM {CURSOR} WHERE sync_name=%s", (SYNC_NAME,))
+            current = cur.fetchone()
+        conn.close()
+        self.assertEqual(current["watermark"], PROTECTED_LOWER_BOUND)
+        self.assertIsNone(current["last_cycle_id"])
+
+    def test_nontransactional_evidence_table_is_rejected(self):
+        self.add_source(row(PROTECTED_LOWER_BOUND+300))
+        conn = db(TARGET)
+        try:
+            with conn.cursor() as cur:
+                cur.execute(f"ALTER TABLE {CYCLE} ENGINE=MyISAM")
+            conn.commit()
+            with self.assertRaisesRegex(Exception, "not InnoDB"):
+                self.run_sync()
+            self.assertEqual(self.count(TARGET, "archive"), 0)
+        finally:
+            with conn.cursor() as cur:
+                cur.execute(f"ALTER TABLE {CYCLE} ENGINE=InnoDB")
+            conn.commit()
+            conn.close()
 
     def add_target(self, *rows):
         conn = db(TARGET)
