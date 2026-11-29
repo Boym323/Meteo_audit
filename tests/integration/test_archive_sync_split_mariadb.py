@@ -417,6 +417,17 @@ class SplitSyncMariaDBTests(unittest.TestCase):
             self.assertEqual(cur.fetchone()["n"],initial)
         reader.rollback(); reader.close()
         self.assertEqual(self.count(SOURCE,"archive"),initial+1)
+        target_reader = db(TARGET)
+        target_reader.begin()
+        with target_reader.cursor() as cur:
+            cur.execute("SELECT COUNT(*) n FROM archive")
+            target_initial = cur.fetchone()["n"]
+        self.add_target(row(ts + 300))
+        with target_reader.cursor() as cur:
+            cur.execute("SELECT COUNT(*) n FROM archive")
+            self.assertEqual(cur.fetchone()["n"],target_initial)
+        target_reader.rollback(); target_reader.close()
+        self.assertEqual(self.count(TARGET,"archive"),target_initial+1)
 
     def test_restart_repeat_is_idempotent_and_cursor_has_cycle_evidence(self):
         self.add_source(row(PROTECTED_LOWER_BOUND + 1500))
