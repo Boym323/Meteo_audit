@@ -365,12 +365,23 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
         if current != watermark:
             raise SyncError("split-v2 cursor changed during planning; retry from fresh snapshot")
         for item in conflicts:
-            cur.execute(f"""INSERT INTO `{TARGET_SCHEMA}`.`{LEDGER}`
-              (`sync_name`,`conflict_key`,`dateTime`,`reason_code`,`source_row_sha256`,`target_row_sha256`,`last_seen_cycle_id`,
-               `source_row_json`,`target_row_json`,`approval_status`,`resolution_status`,`first_seen_utc`,`last_seen_utc`,`observations`)
-              VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,'UNAPPROVED','OPEN',UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),1)
-              ON DUPLICATE KEY UPDATE `last_seen_utc`=UTC_TIMESTAMP(6),`last_seen_cycle_id`=VALUES(`last_seen_cycle_id`),`observations`=`observations`+1""",
-              (SYNC_NAME,item["conflict_key"],item["dateTime"],item["reason_code"],item["source_row_sha256"],item["target_row_sha256"],cycle_id,item["source_row_json"],item["target_row_json"]))
+            # MariaDB checks UPDATE privileges for INSERT ... ON DUPLICATE
+            # KEY UPDATE on additional insert columns. Use explicit operations
+            # under the shared writer lock instead of widening immutable grants.
+            cur.execute(f"SELECT conflict_key FROM `{TARGET_SCHEMA}`.`{LEDGER}` WHERE conflict_key=%s FOR UPDATE",
+                        (item["conflict_key"],))
+            if cur.fetchone() is None:
+                cur.execute(f"""INSERT INTO `{TARGET_SCHEMA}`.`{LEDGER}`
+                  (`sync_name`,`conflict_key`,`dateTime`,`reason_code`,`source_row_sha256`,`target_row_sha256`,`last_seen_cycle_id`,
+                   `source_row_json`,`target_row_json`,`first_seen_utc`,`last_seen_utc`,`observations`)
+                  VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,UTC_TIMESTAMP(6),UTC_TIMESTAMP(6),1)""",
+                            (SYNC_NAME,item["conflict_key"],item["dateTime"],item["reason_code"],item["source_row_sha256"],item["target_row_sha256"],cycle_id,item["source_row_json"],item["target_row_json"]))
+            else:
+                cur.execute(f"""UPDATE `{TARGET_SCHEMA}`.`{LEDGER}`
+                    SET last_seen_utc=UTC_TIMESTAMP(6),last_seen_cycle_id=%s,observations=observations+1
+                    WHERE conflict_key=%s""", (cycle_id,item["conflict_key"]))
+                if cur.rowcount != 1:
+                    raise SyncError("conflict observation update mismatch")
         for row in batch:
             vals = tuple(row[c] for c in fields)
             cur.execute(insert_sql, vals)
@@ -388,6 +399,11 @@ def run_cycle(source_connection: Any, target_connection: Any, *, batch_size: int
             raise SyncError("cursor compare-and-swap failed")
         # Read back the actual ledger, audit, cursor and postimages in this
         # transaction; a trigger or unexpected transformation must not commit.
+        cur.execute(f"SELECT watermark,last_cycle_id FROM `{TARGET_SCHEMA}`.`{CURSOR}` WHERE sync_name=%s", (SYNC_NAME,))
+        post_cursor = cur.fetchone()
+        actual = list(post_cursor.values()) if isinstance(post_cursor, Mapping) else post_cursor
+        if actual is None or int(actual[0]) != next_cursor or actual[1] != cycle_id:
+            raise SyncError("cursor postimage mismatch")
         _validate_last_cycle(cur, next_cursor, cycle_id)
         target_connection.commit()
         return {"cycle_id":cycle_id,"previous_cursor":watermark,"cursor":next_cursor,
