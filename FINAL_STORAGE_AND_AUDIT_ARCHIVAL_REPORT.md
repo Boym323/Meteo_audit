@@ -62,7 +62,11 @@ No new database schema or migration was needed for the work completed. Original 
 
 ## GitHub/source status
 
-Relevant existing remotes are `Boym323/Loucka_weather` for the web/service and `Boym323/Meteo_audit` for audit code. `/opt/meteo-audit`, `/opt/meteo-audit-issue26`, `/opt/meteo-pressure-chmi`, `/opt/meteo-pressure-whpilot` and `/root/meteo-audit` are separate worktrees/clones pointing at `Meteo_audit`. Their code branches have upstream history, but large local evidence is untracked or modified. The main/root worktrees have many unrelated, sensitive or bulky untracked files and were not pushed. This report and its safe operational scripts are the only intended GitHub submission; PR details are to be filled after push.
+Relevant existing remotes are `Boym323/Loucka_weather` for the web/service and `Boym323/Meteo_audit` for audit code. `/opt/meteo-audit`, `/opt/meteo-audit-issue26`, `/opt/meteo-pressure-chmi`, `/opt/meteo-pressure-whpilot` and `/root/meteo-audit` are separate worktrees/clones pointing at `Meteo_audit`. Their code branches have upstream history, but large local evidence is untracked or modified. The main/root worktrees have many unrelated, sensitive or bulky untracked files and were not pushed. Only this report and safe, anonymized operational artifacts were submitted.
+
+- `Meteo_audit` PR [#101](https://github.com/Boym323/Meteo_audit/pull/101), branch `codex/storage-audit-finalization-20261129`, current commit `8f0ef83453d00122e5a3c5742c16808f14f5ed9a`, open and mergeable, not merged.
+- `Loucka_weather` PR [#222](https://github.com/Boym323/Loucka_weather/pull/222), branch `codex/storage-audit-context-20261129`, commit `36ee061ad19daa502358f66ba22930190b1567bd`, open and mergeable, not merged.
+- GitHub connector reports no Actions workflow runs for either PR head. Local tests and operational audits are documented above; GitHub CI is therefore not claimed as passed.
 
 Before GitHub publication, the new report/scripts were checked for credentials, private host addresses and raw logs. `.gitignore` was extended for SQLite WAL/SHM sidecars. The web repo uses a clean worktree for a context note. No database dump, raw export, private address, credential, environment file, Codex history or large dataset is included.
 
@@ -108,4 +112,4 @@ These are read-only. Do not destroy snapshots, backups or resize the disk withou
 - Database backup restoreability and Proxmox/PBS backups are not certified here.
 - Release/camera retention needs owner-approved policy; Codex old binary pruning has no supported safe command identified.
 - ZFS snapshots, compression and quotas require host commands above.
-- PR creation, CI and GitHub validation are pending report commit/push; no PR is claimed until remote verification.
+- GitHub branches and PR metadata were verified remotely. CI has no runs for these heads, so repository Actions validation remains unavailable. PRs remain open pending normal review/merge.
