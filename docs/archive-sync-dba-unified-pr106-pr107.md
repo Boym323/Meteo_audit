@@ -1,8 +1,12 @@
 # Unified DBA sequence for archive-sync PR #106 and #107
 
-Operator procedure only. Neither proposal has been applied to a live MariaDB
-instance in this review. PR #107 remains open for review; a DEV cutover still
-requires its separate approval and maintenance window.
+Operator procedure only. PR #106 (`a7826cb`) and PR #107 (`57bd1d0`, updated
+base head `bc29ccb`) are merged to `main` at `976d314`; CI passed on both the
+combined PR branch and the merge commit. This is source-code approval only:
+none of these database migrations, grants, credentials, or service cutover
+steps has been applied. Use the existing MariaDB infrastructure and
+`loucka_reconstruction`; do not provision another MariaDB instance or LXC.
+Exact DDL/grant diffs still require explicit approval and a maintenance window.
 
 ## Stage 0 — read-only preflight
 
@@ -14,12 +18,23 @@ exact source and target host matching, active roles, absence of inherited or
 global `GRANT OPTION`, and no other v1 writer process. Compare all proposed
 objects with existing names before any CREATE.
 
-## Stage 1 — shared base from PR #106
+The current shared `loucka_web_ro` credential is consumed by the API, RH
+preview, v1 sync and weekly/monthly reconcile units. The archive target uses
+the legacy `loucka_audit` identity. Five audit CLIs also read database
+configuration: `build_authoritative_statistical_readiness.py`,
+`build_reconstruction_operation_registry.py`,
+`build_value_level_source_concordance.py`,
+`capture_historical_source_inventory.py`, and
+`reconcile_historical_registry_2018.py`. Migrate each consumer to its scoped
+credential before revoking any legacy grant; do not change these principals
+blindly.
 
-1. Apply PR #106 `sql/migrations/proposed_archive_sync_v1.sql` once for
-   `archive_sync_cursor`, `archive_sync_audit`, and
-   `archive_sync_verification`. Preserve existing rows/cursor state. All tables
-   must be InnoDB.
+## Stage 1 — shared base from PR #106 on existing MariaDB
+
+1. Inspect current objects read-only. Apply PR #106
+   `sql/migrations/proposed_archive_sync_v1.sql` to the existing server only
+   after approval and only for absent objects. Preserve existing rows/cursor
+   state. All tables must be InnoDB. Production `archive` is out of scope.
 2. Apply PR #106 API/preview grants as approved. Keep the public API
    SELECT-only. Defer staged sync grants until Stage 2 below; neither sync
    account receives direct archive `INSERT`, `UPDATE`, or `DELETE`.
@@ -28,8 +43,9 @@ objects with existing names before any CREATE.
 
 ## Stage 2 — protected routines and unified PR #106 Stage 3 grants
 
-Requires review acceptance and explicit DEV cutover approval. If the v1
-protected procedure is not already present and validated in DEV, apply its
+Requires review acceptance and explicit approval of the exact DDL/grant diff
+and service cutover. If the v1 protected procedure is not already present and
+validated in `loucka_reconstruction`, apply its
 exact approved timestamp
 allowlist and `proposed_gw3000_frozen_insert_guard.sql`; this creates the v1
 definer procedure required by the v1 writer. Then apply PR #107
@@ -62,8 +78,16 @@ reconciliation reads target MAX through the target connection. Reports expose
 independently; integrity PASS does not approve or resolve a conflict.
 
 Apply the PR #106 Stage 3 file exactly once; do not execute duplicate grants
-from comments in other migrations. The integration harness validates the
-procedures and narrowed runtime grants against isolated MariaDB before review.
+from comments in other migrations. Synthetic MariaDB integration tests in CI
+validate the procedures and narrowed runtime grants; no persistent test server
+is required.
+
+Apply `sql/admin/2026-11-29-staged/04-audit-import-grants.sql` only after its
+four audit tables exist and the DDL/grant diff is approved. It separates the
+read-only `loucka_audit_source_ro` identity from `loucka_audit_import`, whose
+only writes are to audit evidence/registry progress. Keep both legacy accounts
+until the listed services and CLIs have been moved and checked. A later
+`REVOKE` of old excess privileges is a separate approved change.
 
 Final grant validation also applied the actual PR #106 Stage 3 SQL alongside
 the v1/v2 DDL and protected routines on an ephemeral networking-disabled
@@ -72,7 +96,7 @@ was denied for both runtime writers, source and target reconcile identities
 could not read across their respective schema boundary, and target SELECT on
 v2 evidence succeeded. The temporary instance and data directory were removed.
 
-## DBA command sequence for the approved DEV window
+## DBA command sequence for the approved change window on existing MariaDB
 
 Use a private DBA option file (`chmod 0600`) and a private rendered copy of
 Stage 3. Resolve every `<...>` account-host/password placeholder out-of-band;
@@ -92,7 +116,10 @@ mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/migrations/proposed
 mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/migrations/proposed_gw3000_frozen_insert_guard.sql
 mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/migrations/proposed_archive_sync_split_v2.sql
 mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/migrations/proposed_archive_sync_split_v2_guard.sql
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/admin/2026-11-29-staged/01-audit-schema.sql
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/admin/2026-11-29-staged/02-api-and-preview-grants.sql
 mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < /secure/path/rendered-03-sync-and-reconcile-grants.sql
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < /secure/path/rendered-04-audit-import-grants.sql
 ```
 
 The first command is read-only. The remaining commands are proposed DDL/grants
@@ -144,6 +171,7 @@ Rollback stops/disables both v2 timers/services first, verifies no process or
 advisory lock, preserves v2 ledger and cycle evidence, revokes the new v2
 identity, and drops only its routine, locked definer and five v2 tables after
 review. It never deletes archive rows and never removes v1 cursor or shared
-evidence. Restore uses existing MariaDB backup infrastructure; do not add a
-second backup mechanism. This file does not itself authorize DDL, grants, or
-service activation.
+evidence. Rollback is limited to the specifically changed grants, credentials,
+units, and approved audit import/cycle using its own transactional rollback.
+No database backup or restore is part of this runbook. This file does not
+itself authorize DDL, grants, import, or service activation.

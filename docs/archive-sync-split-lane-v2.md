@@ -163,14 +163,16 @@ procedure definer, and rollback before any DEV application.
 Rollback stops both v2 timers/services, retains audit/ledger/cycle records,
 revokes only the new v2 identity, and drops only the five v2 tables/routine and
 new locked definer after evidence preservation review. It never deletes archive
-rows or touches v1 evidence/cursor. Existing DB backup infrastructure remains
-the restore source.
+rows or touches v1 evidence/cursor. Rollback is limited to the specific
+transactional changes, audit evidence, grants and service configuration; DB/PBS
+backup or restore is outside scope.
 
 ## DEV cutover runbook (not executed)
 
 1. Obtain a separately approved DEV maintenance window, DBA DDL/grants, release
    commit and service switch. This PR does not authorize those operations.
-2. Record v1 service/timer state and current database restore point. Stop and
+2. Record v1 service/timer state and current v1 cursor/evidence counts and
+   hashes. Stop and
    disable the v1 timer/service; mask the v1 service. Confirm no v1 process
    remains and `IS_FREE_LOCK('loucka_archive_insert_sync')=1`. Investigate any
    active DB session before continuing.
