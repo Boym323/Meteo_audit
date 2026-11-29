@@ -23,3 +23,15 @@ ATLAS_STATISTICS_CONTRACT.json
 STATION_SENSOR_EPOCH_REGISTRY.json
 HISTORICAL_CONFLICT_EPOCH_REVIEW.json
 CURRENT_GW3000_E4_VALIDATION.json
+# Local generated audit runs, raw databases, and private execution logs.
+**/runs/
+**/artifacts/
+**/private/
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+*.log
