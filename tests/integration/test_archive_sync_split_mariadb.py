@@ -344,8 +344,8 @@ class SplitSyncMariaDBTests(unittest.TestCase):
                         with conn.cursor() as cur:
                             uv = "2.0" if schema == SOURCE else "CASE WHEN seq <= 390 THEN NULL ELSE 2.0 END"
                             cur.execute(f"""INSERT INTO archive
-                                (dateTime,usUnits,interval,outTemp,UV,luminosity,radiation,
-                                 windDir,windGust,windGustDir,windSpeed,windrun)
+                                (`dateTime`,`usUnits`,`interval`,`outTemp`,`UV`,`luminosity`,`radiation`,
+                                 `windDir`,`windGust`,`windGustDir`,`windSpeed`,`windrun`)
                                 SELECT %s+seq*300,16,5,13.5,{uv},100,20,180,4,180,2,0.6
                                 FROM seq_1_to_{n}""", (PROTECTED_LOWER_BOUND,))
                         conn.commit()
