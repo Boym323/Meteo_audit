@@ -102,9 +102,11 @@ transaction in that conflict stress test had 2,016 ledger observations; the
 
 ## Regression test evidence
 
-`METEO_AUDIT_PERF_TEST=1 scripts/test_archive_sync_split_mariadb.sh` passed all
-22 tests including opt-in scale cases. The ordinary isolated run passes 21
-functional tests and skips only the opt-in benchmark. Coverage includes a
+The previously run opt-in performance suite passed before this targeted
+read-only reconciliation/grant correction; these changes do not alter the
+synchronizer's performance path, so scale benchmarks were not repeated. The
+current ordinary isolated run passes 24 functional tests and skips only the
+opt-in benchmark. Coverage includes a
 2,016-conflict bounded reconciliation stress case, NULL
 conflicts plus safe inserts, delayed historical rows outside the fast window,
 150 missing rows over resumable batches/restart, concurrent lanes, v1/v2
@@ -112,7 +114,11 @@ writer-lock exclusion, source/target snapshot isolation, lost commit
 acknowledgement, interrupted transaction rollback, repeated runs, cursor
 corruption, corrupted ledger JSON/hash, UNAPPROVED preservation, restricted
 runtime account denials, canonical weekly/full reconcile evidence and target
-postimage checks.
+postimage checks. A targeted weekly reconcile test uses separate source-only
+and target-only DB users. Reconcile reports backlog, evidence integrity and
+unresolved conflicts independently; target rows without audit/conflict
+evidence fail integrity, while a correctly ledgered open conflict can coexist
+with `integrity_status: PASS` and is reported as `conflict_status: OPEN`.
 
 CI for the final commit must be green before merge. The local isolated harness
 tests MariaDB DDL/routine/grants and is not a live database migration.
@@ -168,10 +174,11 @@ the restore source.
    disable the v1 timer/service; mask the v1 service. Confirm no v1 process
    remains and `IS_FREE_LOCK('loucka_archive_insert_sync')=1`. Investigate any
    active DB session before continuing.
-3. Apply PR #106 shared objects once, then PR #107's five v2 objects, guard
-   routine and dedicated account grants. Run schema/engine/`SHOW GRANTS`
-   attestations, verify no application `GRANT OPTION`, and compare preexisting
-   v1 evidence counts/hashes.
+3. Apply PR #106 shared objects once, then PR #107's five v2 objects and guard
+   routine. Apply PR #106 Stage 3 grants exactly once after these objects
+   exist. Run schema/engine/`SHOW GRANTS` attestations, verify no application
+   `GRANT OPTION` or direct archive `INSERT` for either runtime writer, and
+   compare preexisting v1 evidence counts/hashes.
 4. Deploy the reviewed code to DEV while both v2 timers remain disabled. Run
    FAST and HISTORY previews; retain counts and hashes. Start only one manual
    cycle of each lane under the restricted runtime identity. Confirm inserted

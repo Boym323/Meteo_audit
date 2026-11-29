@@ -94,24 +94,11 @@ CREATE TABLE IF NOT EXISTS loucka_reconstruction.archive_sync_split_v2_cycle_con
   KEY ix_split_cycle_conflict_key (conflict_key)
 ) ENGINE=InnoDB;
 
--- Reuse PR #106's source reader identity. The v2 writer gets no direct archive
--- INSERT. Install the guarded SQL SECURITY DEFINER procedure first.
--- No GRANT OPTION, DDL, direct archive INSERT/DELETE/UPDATE, or approval writes.
--- GRANT SELECT ON `pocasi-loucka.eu`.archive TO 'loucka_archive_source_ro'@'<approved-source-host>';
--- GRANT SELECT ON loucka_reconstruction.archive TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT EXECUTE ON PROCEDURE loucka_reconstruction.gw3000_insert_split_v2 TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT SELECT,UPDATE (watermark,last_cycle_id,pending_start,pending_end,updated_utc) ON loucka_reconstruction.archive_sync_split_v2_cursor TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT SELECT,UPDATE (pass_id,window_start,window_end,captured_upper,completed_pass_id,completed_pass_utc,last_cycle_id,updated_utc) ON loucka_reconstruction.archive_sync_split_v2_history_cursor TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT SELECT,INSERT ON loucka_reconstruction.archive_sync_audit TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT SELECT,INSERT ON loucka_reconstruction.archive_sync_verification TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT SELECT ON loucka_reconstruction.archive_sync_split_v2_cursor TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT SELECT ON loucka_reconstruction.archive_sync_split_v2_history_cursor TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT SELECT ON loucka_reconstruction.archive_sync_split_v2_conflict_ledger TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT INSERT (sync_name,conflict_key,dateTime,reason_code,source_row_sha256,target_row_sha256,last_seen_cycle_id,source_row_json,target_row_json,first_seen_utc,last_seen_utc,observations) ON loucka_reconstruction.archive_sync_split_v2_conflict_ledger TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT UPDATE (last_seen_utc,last_seen_cycle_id,observations) ON loucka_reconstruction.archive_sync_split_v2_conflict_ledger TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT SELECT,INSERT ON loucka_reconstruction.archive_sync_split_v2_cycle_conflict TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- GRANT SELECT,INSERT ON loucka_reconstruction.archive_sync_split_v2_cycle TO 'loucka_archive_v2_writer'@'<approved-target-host>';
--- SHOW GRANTS FOR 'loucka_archive_v2_writer'@'<approved-target-host>';
+-- Provision v1, v2 and read-only reconciliation grants only from
+-- PR #106 sql/admin/2026-11-29-staged/03-sync-and-reconcile-grants.sql.
+-- Run that staged grant script once, after this schema and the guarded
+-- procedure have been installed. No runtime account may INSERT archive
+-- directly, receive GRANT OPTION, or modify ledger approval/resolution fields.
 -- DBA must verify no inherited/global GRANT OPTION and no UPDATE/DELETE on archive.
 
 -- Rollback (only after stopping v2 and exporting/reviewing v2 evidence):

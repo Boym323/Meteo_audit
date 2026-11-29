@@ -16,19 +16,23 @@ objects with existing names before any CREATE.
 
 ## Stage 1 — shared base from PR #106
 
-1. Apply PR #106's `archive_sync_cursor`, `archive_sync_audit`, and
-   `archive_sync_verification` definitions once. Preserve any existing rows and
-   cursor state. All tables must be InnoDB.
-2. Apply only PR #106 grants approved for the named consumers. Keep the public
-   API SELECT-only. Do not grant the v1 sync account direct archive
-   INSERT/UPDATE/DELETE; its approved protected routine remains the archive
-   write path. Do not change another tool's account to accommodate v2.
+1. Apply PR #106 `sql/migrations/proposed_archive_sync_v1.sql` once for
+   `archive_sync_cursor`, `archive_sync_audit`, and
+   `archive_sync_verification`. Preserve existing rows/cursor state. All tables
+   must be InnoDB.
+2. Apply PR #106 API/preview grants as approved. Keep the public API
+   SELECT-only. Defer staged sync grants until Stage 2 below; neither sync
+   account receives direct archive `INSERT`, `UPDATE`, or `DELETE`.
 3. Run the read-only grants/schema attestations and denied-operation tests.
    Do not switch any service in this stage.
 
-## Stage 2 — PR #107 schema and routine
+## Stage 2 — protected routines and unified PR #106 Stage 3 grants
 
-Requires review acceptance and explicit DEV cutover approval. Apply
+Requires review acceptance and explicit DEV cutover approval. If the v1
+protected procedure is not already present and validated in DEV, apply its
+exact approved timestamp
+allowlist and `proposed_gw3000_frozen_insert_guard.sql`; this creates the v1
+definer procedure required by the v1 writer. Then apply PR #107
 `sql/migrations/proposed_archive_sync_split_v2.sql`, which adds exactly five
 InnoDB tables: FAST cursor, HISTORY cursor, conflict ledger, cycle evidence,
 and immutable cycle-conflict links.
@@ -42,21 +46,80 @@ historical fence and copies from source; the v2 runtime never receives direct
 archive `INSERT`. If the definer already exists, stop and inspect its identity
 and grants instead of reusing it.
 
-Provision a separate `loucka_archive_v2_writer` secret out-of-band for the
-exact approved host. Apply the grants shown in the v2 migration after replacing
-the host placeholder with the literal host; do not put a password in SQL or Git.
-Required application privileges are source/target archive `SELECT`, procedure
-`EXECUTE`, column-limited updates to both v2 cursors, `SELECT` on the ledger,
-column-limited ledger `INSERT`, updates limited to last-seen fields, and
-`SELECT,INSERT` on shared audit/verification plus v2 cycle evidence. Verify
-with `SHOW GRANTS` and negative runtime tests that the account cannot write
-archive directly or write ledger approval/resolution fields. No application
-identity receives `GRANT OPTION`, DDL, archive UPDATE/DELETE, or status writes.
+After the schema and protected routine exist, provision v1, v2 and separately
+scoped `loucka_archive_reconcile_source_ro` / `loucka_archive_reconcile_target_ro`
+identities and apply the single canonical grant
+set in PR #106 `sql/admin/2026-11-29-staged/03-sync-and-reconcile-grants.sql`.
+Set secrets out-of-band and replace host placeholders privately. V1 and v2
+writers receive only `EXECUTE` on their respective protected insert procedures,
+never direct archive `INSERT`. No application identity receives `GRANT OPTION`,
+DDL, archive UPDATE/DELETE, or ledger approval/resolution writes.
 
-The v2 SQL comments list every grant. This document and the comments are one
-stage, not separate grant runs; do not apply duplicated grants. The integration
-harness executes the schema, guard routine and narrowed grants against isolated
-MariaDB before review.
+The reconciler gets SELECT on both archive connections, shared evidence and all
+five v2 tables. Keep source and target connections separately scoped. Weekly
+reconciliation reads target MAX through the target connection. Reports expose
+`source_only_backlog`, `integrity_status`, and unresolved `conflict_status`
+independently; integrity PASS does not approve or resolve a conflict.
+
+Apply the PR #106 Stage 3 file exactly once; do not execute duplicate grants
+from comments in other migrations. The integration harness validates the
+procedures and narrowed runtime grants against isolated MariaDB before review.
+
+## DBA command sequence for the approved DEV window
+
+Use a private DBA option file (`chmod 0600`) and a private rendered copy of
+Stage 3. Resolve every `<...>` account-host/password placeholder out-of-band;
+never put the rendered file, credentials or hashes in Git, tickets or shell
+history. Stop if an identity already exists or any schema/engine/grant check
+differs from the reviewed plan.
+
+```sh
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/admin/2026-11-29-staged/00-readonly-preflight.sql
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/migrations/proposed_archive_sync_v1.sql
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/migrations/proposed_gw3000_authorized_timestamps.sql
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/migrations/proposed_gw3000_frozen_insert_guard.sql
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/migrations/proposed_archive_sync_split_v2.sql
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/migrations/proposed_archive_sync_split_v2_guard.sql
+mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < /secure/path/rendered-03-sync-and-reconcile-grants.sql
+```
+
+The first command is read-only. The remaining commands are proposed DDL/grants
+and are not authorized by this PR alone. After each migration, run the exact
+schema/engine checks and `SHOW GRANTS` for `loucka_archive_source_ro`, both
+writer accounts, and the two reconcile accounts. Confirm the reconcile source
+identity can read only source `archive`, the reconcile target identity can read
+only target `archive` plus evidence, neither writer has direct archive INSERT,
+and no application user or active role has `GRANT OPTION`. Then run the isolated
+negative-operation checks before installing unit files.
+
+Do not reapply a v1 allowlist, guard or table object if the preflight shows it
+already exists; inspect exact row counts, hashes, procedure definer and grants
+and continue only after the DBA attests that state. The frozen timestamp
+allowlist is not a source of approval for any other date or estimate.
+
+## DEV service cutover
+
+1. In the approved maintenance window, capture current cursor/evidence counts
+   and hashes. Stop and mask `loucka-archive-sync.timer` and
+   `loucka-archive-sync.service`. Confirm no v1 process remains and its shared
+   advisory lock is free; investigate any live session instead of continuing.
+2. Install the reviewed PR #107 code, disabled FAST/HISTORY unit files and
+   mode-0600 credentials. Run `systemctl daemon-reload`, verify unit contents,
+   and confirm both v2 timers remain disabled.
+3. Run FAST preview and HISTORY preview. Start each v2 service once under the
+   restricted v2 writer, one at a time. Run weekly reconciliation with the two
+   separate read-only connections. Verify inserts, cursor/evidence atomicity,
+   integrity status, backlog and conflict status independently.
+4. If those checks pass, enable/start
+   `loucka-archive-sync-v2.timer` and
+   `loucka-archive-sync-v2-history.timer`. Confirm the v1 service remains
+   masked, inspect service/timer health and monitor at least one full historical
+   window. Do not close conflicts or approve estimates as part of archival.
+5. Rollback by stopping/disabling both v2 timers/services, verifying no v2
+   process or shared lock remains, preserving all v2 evidence, restoring the
+   prior DEV release/unit files and the saved credentials, and leaving v1
+   masked until the original v1 conflict is explicitly reviewed. Do not delete
+   archive rows or v2 evidence during rollback.
 
 ## Validation and rollback
 

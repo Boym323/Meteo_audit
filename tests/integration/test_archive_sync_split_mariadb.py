@@ -13,6 +13,7 @@ import pymysql
 
 from meteo_audit.archive_sync import ARCHIVE_FIELDS, PROTECTED_LOWER_BOUND
 from meteo_audit.archive_sync_reconcile import reconcile_full, reconcile_window
+from scripts.archive_sync_split_reconcile import weekly_reconcile
 from meteo_audit.archive_sync_split import (AUDIT, CURSOR, CYCLE, CYCLE_CONFLICT, HISTORY_CURSOR, HISTORY_SYNC_NAME,
                                             LEDGER, SYNC_NAME, VERIFY, _plan, preview_cycle,
                                             run_cycle, run_history_cycle, monitoring_snapshot)
@@ -159,6 +160,36 @@ class SplitSyncMariaDBTests(unittest.TestCase):
             self.assertNotIn("UPDATE ON `LOUCKA_RECONSTRUCTION`.`ARCHIVE`", effective)
             cur.execute("DROP USER 'split_test'@'127.0.0.1'")
         conn.commit(); conn.close()
+
+    def test_weekly_reconcile_uses_independently_restricted_source_and_target_accounts(self):
+        ts = PROTECTED_LOWER_BOUND + 77_700
+        self.add_source(row(ts))
+        admin = db()
+        with admin.cursor() as cur:
+            cur.execute("SELECT SUBSTRING_INDEX(USER(),'@',-1) AS client_host")
+            account_host = str(cur.fetchone()["client_host"])
+            for account in ("split_reconcile_source", "split_reconcile_target"):
+                cur.execute(f"CREATE USER '{account}'@'{account_host}' IDENTIFIED BY ''")
+            cur.execute(f"GRANT SELECT ON `{SOURCE}`.archive TO 'split_reconcile_source'@'{account_host}'")
+            for table in ("archive", AUDIT, VERIFY, LEDGER):
+                cur.execute(f"GRANT SELECT ON `{TARGET}`.`{table}` TO 'split_reconcile_target'@'{account_host}'")
+        admin.commit(); admin.close()
+        try:
+            source, target = db_as("split_reconcile_source"), db_as("split_reconcile_target")
+            try:
+                report = weekly_reconcile(source, target, PROTECTED_LOWER_BOUND + 1)
+            finally:
+                source.close(); target.close()
+            self.assertEqual(report["end_exclusive"], ts + 1)
+            self.assertEqual(report["source_only_backlog"], 1)
+            self.assertEqual(report["backlog_status"], "PENDING")
+            self.assertEqual(report["integrity_status"], "PASS")
+        finally:
+            admin = db()
+            with admin.cursor() as cur:
+                cur.execute(f"DROP USER IF EXISTS 'split_reconcile_source'@'{account_host}'")
+                cur.execute(f"DROP USER IF EXISTS 'split_reconcile_target'@'{account_host}'")
+            admin.commit(); admin.close()
 
     def test_limited_writer_executes_cycle_and_denied_operations_fail(self):
         ts = PROTECTED_LOWER_BOUND + 250
@@ -406,6 +437,25 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         finally: src.close(); dst.close()
         self.assertEqual(reconciled["status"], "PASS", reconciled)
         self.assertEqual(reconciled["unledgered_conflicts"], 0)
+        self.assertEqual(reconciled["integrity_status"], "PASS")
+        self.assertEqual(reconciled["conflict_status"], "OPEN")
+        self.assertEqual(reconciled["unresolved_conflicts"], 1)
+        self.assertEqual(reconciled["source_only_backlog"], 0)
+
+    def test_reconcile_separates_backlog_and_detects_target_without_audit_evidence(self):
+        base = PROTECTED_LOWER_BOUND + 900
+        self.add_source(row(base), row(base + 300))
+        self.add_target(row(base + 300))
+        source, target = db(SOURCE), db(TARGET)
+        try:
+            report = reconcile_window(source, target, base, base + 600)
+        finally:
+            source.close(); target.close()
+        self.assertEqual(report["source_only_backlog"], 1)
+        self.assertEqual(report["backlog_status"], "PENDING")
+        self.assertEqual(report["target_rows_without_sync_evidence"], 1)
+        self.assertEqual(report["integrity_status"], "FAIL")
+        self.assertEqual(report["conflict_status"], "CLEAR")
 
     def test_history_finds_delayed_row_outside_fast_window(self):
         old_ts = PROTECTED_LOWER_BOUND + 300

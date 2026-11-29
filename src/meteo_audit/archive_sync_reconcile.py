@@ -22,6 +22,7 @@ def reconcile_window(source: Any, target: Any, start: int, end: int) -> dict[str
     try:
         cur.execute(f"SELECT batch_id,dateTime,source_row_sha256,row_json FROM `{TARGET_SCHEMA}`.`{AUDIT}` WHERE dateTime >= %s AND dateTime < %s ORDER BY batch_id,dateTime", (start, end))
         audit = _fetch_dicts(cur)
+        audited_timestamps = {int(row["dateTime"]) for row in audit}
         duplicates = sorted(ts for ts, n in __import__("collections").Counter(int(r["dateTime"]) for r in audit).items() if n != 1)
         if duplicates:
             errors.append(f"duplicate audit timestamps: {duplicates[:10]}")
@@ -72,6 +73,9 @@ def reconcile_window(source: Any, target: Any, start: int, end: int) -> dict[str
         audited_ts = _load_v1_audit_timestamps(target, start, end)
         _inserts, planned_conflicts = _plan(source_rows, target_rows, audited_ts)
         planned_conflicts = list({x["conflict_key"]: x for x in planned_conflicts}.values())
+        cur.execute(f"SELECT dateTime,approval_status,resolution_status FROM `{TARGET_SCHEMA}`.`{LEDGER}` WHERE dateTime >= %s AND dateTime < %s", (start, end))
+        ledger_rows = _fetch_dicts(cur)
+        ledger_timestamps = {int(row["dateTime"]) for row in ledger_rows}
         ledger_found: dict[str, dict[str, Any]] = {}
         for offset in range(0, len(planned_conflicts), 500):
             keys = [x["conflict_key"] for x in planned_conflicts[offset:offset+500]]
@@ -91,18 +95,37 @@ def reconcile_window(source: Any, target: Any, start: int, end: int) -> dict[str
         source_map = {int(r["dateTime"]): r for r in source_rows}
         mismatches = sum(1 for ts,srow in source_map.items() if ts in target_by_ts and any(not _db_values_equal(srow[k],target_by_ts[ts][k]) for k in ARCHIVE_FIELDS))
         target_only = sum(1 for ts in target_by_ts if ts not in source_map)
+        target_without_evidence = sum(
+            1 for ts in target_by_ts if ts not in audited_timestamps and ts not in ledger_timestamps
+        )
+        if target_without_evidence:
+            errors.append(f"target rows without sync audit or conflict evidence: {target_without_evidence}")
+        open_conflicts = [row for row in ledger_rows if row["resolution_status"] == "OPEN"]
+        unresolved_count = len(open_conflicts)
+        oldest_open_conflict = min((int(row["dateTime"]) for row in open_conflicts), default=None)
+        source_only = sum(1 for ts in source_map if ts not in target_by_ts)
         cur.execute(f"SELECT COUNT(*) n FROM `{TARGET_SCHEMA}`.`{AUDIT}` WHERE dateTime >= %s AND dateTime < %s", (start,end))
         audit_count = int(cur.fetchone()["n"])
         cur.execute(f"SELECT COUNT(*) n FROM `{TARGET_SCHEMA}`.`{AUDIT}` a LEFT JOIN `{TARGET_SCHEMA}`.`{VERIFY}` v ON v.batch_id=a.batch_id WHERE a.dateTime >= %s AND a.dateTime < %s AND a.batch_id LIKE 'gw3000-continuous-%%' AND v.batch_id IS NULL", (start,end))
         weekly_unverified = int(cur.fetchone()["n"])
     finally:
         cur.close()
+    integrity_status = "PASS" if not errors and not weekly_unverified else "FAIL"
     return {"start": start, "end_exclusive": end, "source_rows": len(source_rows),
             "target_rows": len(target_rows), "audit_rows": audit_count,
             "verified_batches": verified, "weekly_unverified_v2_compatible_rows": weekly_unverified,
             "source_target_mismatches": mismatches, "target_only_rows": target_only,
-            "detected_conflicts": len(planned_conflicts), "unledgered_conflicts": unledgered, "errors": errors[:20],
-            "error_count": len(errors), "status": "PASS" if not errors and not weekly_unverified else "FAIL"}
+            "target_rows_without_sync_evidence": target_without_evidence,
+            "source_only_backlog": source_only,
+            "detected_conflicts": len(planned_conflicts), "unledgered_conflicts": unledgered,
+            "unresolved_conflicts": unresolved_count, "oldest_unresolved_conflict_dateTime": oldest_open_conflict,
+            "backlog_status": "PENDING" if source_only else "CLEAR",
+            "integrity_status": integrity_status,
+            "conflict_status": "OPEN" if unresolved_count else "CLEAR",
+            "errors": errors[:20], "error_count": len(errors),
+            # `status` reports evidence integrity only. Conflict resolution is
+            # independently reported and an integrity PASS never approves it.
+            "status": integrity_status}
 
 
 def reconcile_full(source: Any, target: Any, start: int = PROTECTED_LOWER_BOUND + 1,
@@ -121,6 +144,8 @@ def reconcile_full(source: Any, target: Any, start: int = PROTECTED_LOWER_BOUND 
                 "verified_batches": 0, "source_target_mismatches": 0, "target_only_rows": 0,
                 "detected_conflicts": 0, "unledgered_conflicts": 0, "error_count": 0,
                 "weekly_unverified_v2_compatible_rows": 0}
+    counters.update({"target_rows_without_sync_evidence": 0, "source_only_backlog": 0,
+                     "unresolved_conflicts": 0})
     first_errors: list[str] = []
     window = window_days * 86400
     cursor = start
@@ -133,5 +158,9 @@ def reconcile_full(source: Any, target: Any, start: int = PROTECTED_LOWER_BOUND 
         if len(first_errors) < 20:
             first_errors.extend(report["errors"][:20-len(first_errors)])
         cursor = upper
-    return {**counters, "errors": first_errors,
-            "status": "PASS" if counters["error_count"] == 0 and counters["weekly_unverified_v2_compatible_rows"] == 0 else "FAIL"}
+    integrity_status = "PASS" if counters["error_count"] == 0 and counters["weekly_unverified_v2_compatible_rows"] == 0 else "FAIL"
+    return {**counters, "start": start, "end_exclusive": end, "errors": first_errors,
+            "backlog_status": "PENDING" if counters["source_only_backlog"] else "CLEAR",
+            "integrity_status": integrity_status,
+            "conflict_status": "OPEN" if counters["unresolved_conflicts"] else "CLEAR",
+            "status": integrity_status}
