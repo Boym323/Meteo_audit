@@ -306,7 +306,7 @@ At the latest sample, `df -B1 /` reports 15,032,385,536 total / 9,890,299,904 us
 
 ### GitHub review state
 
-Commit `b6520e1e0c252372de603c3bed6ddd70bd7562a9` is pushed to PR [Meteo_audit #106](https://github.com/Boym323/Meteo_audit/pull/106); the remote ref was verified. GitHub reports the PR `OPEN` and `MERGEABLE`, and CI run [46264480515](https://github.com/Boym323/Meteo_audit/actions/runs/46264480515) passed syntax, unit/integration, and secret-scan jobs. Repository `AGENTS.md` requires human review and prohibits automatic PR merges, so #106 is prepared for manual merge and remains open. PR #100 is still open/conflicting with CI queued; do not close it until #106 is merged, then verify the unique source scripts on `main` and close #100 as superseded if the content comparison confirms no remaining unique required code.
+The audit-tool commit `b6520e1e0c252372de603c3bed6ddd70bd7562a9` and follow-up DBA preflight commit `77ab760f505c6a80b9b4ca2a530508d3f9093319` are pushed to PR [Meteo_audit #106](https://github.com/Boym323/Meteo_audit/pull/106); the remote ref was verified. At this snapshot GitHub reports the PR `OPEN` and `MERGEABLE`, and latest CI run [46264711077](https://github.com/Boym323/Meteo_audit/actions/runs/46264711077) passed syntax, unit/integration, and secret-scan jobs. Repository `AGENTS.md` requires human review and prohibits automatic PR merges, so #106 is prepared for manual merge and remains open. PR #100 is still open/conflicting with CI queued; do not close it until #106 is merged, then verify the unique source scripts on `main` and close #100 as superseded if the content comparison confirms no remaining unique required code.
 
 
 ### Verified duplicate cleanup
