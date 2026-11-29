@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """Read-only, seven-day-window reconciliation for v1/v2 shared archive evidence."""
 from __future__ import annotations
-import argparse, json, os, time
+import argparse, json, os, time, sys
 from datetime import datetime, timezone
 from pathlib import Path
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from meteo_audit.archive_sync_writer import SOURCE_SCHEMA, TARGET_SCHEMA, pymysql_connection_from_env
 from meteo_audit.archive_sync_reconcile import reconcile_full
 from meteo_audit.archive_sync import PROTECTED_LOWER_BOUND
