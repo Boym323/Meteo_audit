@@ -316,6 +316,62 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         self.assertEqual(self.count(TARGET, AUDIT), 1)
         self.assertEqual(self.count(TARGET, VERIFY), self.count(TARGET, CYCLE))
 
+    def test_full_scan_scale_benchmark(self):
+        # Synthetic data only: the isolated MariaDB harness creates its own
+        # disposable schemas. Exercise full 80-column reads with realistic
+        # row counts and a fixed conflict/backlog fixture, not real weather.
+        import json
+        import resource
+
+        counters = ("Bytes_received", "Bytes_sent", "Rows_read", "Rows_sent",
+                    "Handler_read_next", "Handler_read_key")
+
+        def status(conn):
+            with conn.cursor() as cur:
+                marks = ",".join(["%s"] * len(counters))
+                cur.execute(f"SHOW SESSION STATUS WHERE Variable_name IN ({marks})", counters)
+                return {r["Variable_name"]: int(r["Value"]) for r in cur.fetchall()}
+
+        for count in (8640, 51840, 105120):
+            with self.subTest(archive_rows=count):
+                self.setUp()
+                for schema, n in ((SOURCE, count), (TARGET, count-13)):
+                    conn = db(schema)
+                    try:
+                        with conn.cursor() as cur:
+                            uv = "2.0" if schema == SOURCE else "CASE WHEN seq <= 390 THEN NULL ELSE 2.0 END"
+                            cur.execute(f"""INSERT INTO archive
+                                (dateTime,usUnits,interval,outTemp,UV,luminosity,radiation,
+                                 windDir,windGust,windGustDir,windSpeed,windrun)
+                                SELECT %s+seq*300,16,5,13.5,{uv},100,20,180,4,180,2,0.6
+                                FROM seq_1_to_{n}""", (PROTECTED_LOWER_BOUND,))
+                        conn.commit()
+                    finally:
+                        conn.close()
+                source, target = db(SOURCE), db(TARGET)
+                try:
+                    before = [status(source), status(target)]
+                    started = time.perf_counter()
+                    result = run_cycle(source, target)
+                    elapsed = time.perf_counter() - started
+                    after = [status(source), status(target)]
+                    changes = [{key: end[key]-start.get(key, 0) for key in end}
+                               for start, end in zip(before, after)]
+                    self.assertEqual(result["inserted"], 13)
+                    self.assertEqual(result["conflicts_recorded"], 390)
+                    self.assertEqual(result["source_only_backlog"], 0)
+                    print("SPLIT_V2_BENCHMARK " + json.dumps({
+                        "source_rows": count,
+                        "target_rows_before": count-13,
+                        "elapsed_seconds": round(elapsed, 3),
+                        "python_process_peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                        "source_session_status_delta": changes[0],
+                        "target_session_status_delta": changes[1],
+                    }, sort_keys=True), flush=True)
+                finally:
+                    source.close()
+                    target.close()
+
     def test_connection_loss_during_transaction_rolls_back(self):
         ts = PROTECTED_LOWER_BOUND + 1800
         self.add_source(row(ts))
