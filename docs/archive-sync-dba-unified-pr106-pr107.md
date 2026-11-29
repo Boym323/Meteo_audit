@@ -65,6 +65,13 @@ Apply the PR #106 Stage 3 file exactly once; do not execute duplicate grants
 from comments in other migrations. The integration harness validates the
 procedures and narrowed runtime grants against isolated MariaDB before review.
 
+Final grant validation also applied the actual PR #106 Stage 3 SQL alongside
+the v1/v2 DDL and protected routines on an ephemeral networking-disabled
+MariaDB 11.8.9 instance. The SQL applied successfully; direct archive INSERT
+was denied for both runtime writers, source and target reconcile identities
+could not read across their respective schema boundary, and target SELECT on
+v2 evidence succeeded. The temporary instance and data directory were removed.
+
 ## DBA command sequence for the approved DEV window
 
 Use a private DBA option file (`chmod 0600`) and a private rendered copy of
@@ -72,6 +79,11 @@ Stage 3. Resolve every `<...>` account-host/password placeholder out-of-band;
 never put the rendered file, credentials or hashes in Git, tickets or shell
 history. Stop if an identity already exists or any schema/engine/grant check
 differs from the reviewed plan.
+
+The v1 timestamp allowlist and frozen procedure commands below are conditional:
+run them only if preflight confirms the exact table/procedure is absent. If
+present, inspect its definition, contents, definer and grants; do not replace an
+existing object until its equivalence is attested.
 
 ```sh
 mariadb --defaults-extra-file=/secure/path/dev-dba.cnf < sql/admin/2026-11-29-staged/00-readonly-preflight.sql
