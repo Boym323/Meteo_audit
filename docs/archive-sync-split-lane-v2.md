@@ -24,7 +24,7 @@ them.
 
 - v2 has its own `gw3000-split-v2` cursor, seeded only by the reviewed DBA
   migration at the strict protection fence. Existing v1 cursors are untouched.
-- Every cycle takes a MariaDB named lock, reads one consistent source snapshot,
+- Every cycle takes the same MariaDB named lock (`loucka_archive_insert_sync`) as the v1 writer, verifies InnoDB and session transaction settings, reads one consistent source snapshot,
   and examines the full post-fence interval. A delayed source row cannot age out
   of a rolling 24-hour comparison window.
 - An exact existing target row is a no-op. An absent target timestamp is
@@ -44,7 +44,7 @@ them.
   the captured source snapshot are recorded atomically in the ledger.
 - Each transaction binds archive inserts, per-row insert audit, target
   postimage SHA-256, conflict set SHA-256, cycle record, and cursor update.
-  Restart validation checks the latest cycle, target postimage, audit rows,
+  Before commit and on restart, validation checks the cycle, target postimage, audit rows,
   conflict ledger rows, verification record, and cursor before permitting more
   writes. Uncertain state halts writes.
 - The insert audit and conflict ledger are metadata with queryable JSON fields;
@@ -110,7 +110,7 @@ meteorological rows.
    counts/hashes. Initial
    v2 scan adds the extant historical conflicts to the ledger as
    `UNAPPROVED`/`OPEN`; it does not approve or rewrite them.
-5. Enable the v2 timer in DEV only after approval. v2 inserts source-only rows
+5. Before any v2 write, disable and stop the v1 timer, stop the v1 service, and verify no v1 process or writer lock remains. Do not rely on the named lock alone: it serializes simultaneous writers but cannot prevent alternating timer runs. Keep v1 unit files and cursor intact. Enable the v2 timer in DEV only after approval. v2 inserts source-only rows
    in atomic batches of up to 100 while retaining all conflict evidence. Watch
    backlog, cursor age, ledger count/oldest conflict, insert time, and reconcile
    results. Re-run the monitor after a process restart and verify the last cycle
@@ -139,3 +139,7 @@ transaction connection to verify InnoDB rollback.
 The separate PR does not alter Meteo_audit PR #106, any production web/API
 configuration, WeeWX, source archive values, or any meteorological approval
 state.
+
+## Remaining deployment gates (review hardening)
+
+The legacy periodic/full reconciliation must accept both v1 and v2 audit and verification evidence before cutover. Do not interpret a v2 insert as an orphan. Validate actual installed reconciliation scripts and unit definitions on DEV; these local files were not available to this GitHub-only review. A source and target credential must remain separated as required by the unified #106/#107 DBA plan. Measure complete scans at realistic 1/6/12-month volumes before choosing a timer interval. If scans exceed the operational budget, implement a bounded incremental lane plus durable historical reconciliation checkpoint; never let historical conflicts age out. No live deployment is authorized by this review.
