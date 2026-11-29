@@ -164,9 +164,12 @@ class SplitSyncMariaDBTests(unittest.TestCase):
         ts = PROTECTED_LOWER_BOUND + 250
         self.add_source(row(ts, uv=5))
         self.add_target(row(ts, uv=None))
-        account_host = "localhost" if os.environ.get("METEO_AUDID_MARIADB_SOCKET") else os.environ.get("METEO_TEST_DB_RUNTIME_HOST", "127.0.0.1")
         admin = db()
         with admin.cursor() as cur:
+            cur.execute("SELECT SUBSTRING_INDEX(USER(),'@',-1) AS client_host")
+            account_host = str(cur.fetchone()["client_host"])
+            if not account_host or not all(c.isascii() and (c.isalnum() or c in ".:-") for c in account_host):
+                self.fail("unexpected isolated MariaDB client host")
             cur.execute(f"CREATE USER 'split_runtime'@'{account_host}' IDENTIFIED BY ''")
             grants = [
                 f"GRANT SELECT ON `{SOURCE}`.archive TO 'split_runtime'@'{account_host}'",
