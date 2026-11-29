@@ -156,14 +156,58 @@ Until separate credentials, server-capacity evidence and full content-equivalenc
 
 The API and the audit tooling currently share the available MariaDB identity. Effective grants include write/schema-management authority in the reconstruction schema. No grants were changed. This is tracked in [Loucka_weather issue #69](https://github.com/Boym323/Loucka_weather/issues/69) and a separate redacted security issue [#223](https://github.com/Boym323/Loucka_weather/issues/223). Public code also has hard-coded internal endpoint/identifier references; exact values and locations are withheld from this public report/issue pending remediation.
 
-For issue #69, the proposed replacement is a dedicated principal, e.g. `'loucka_api_ro'@'<approved-api-source-host>'`, with `SELECT` only on `pocasi-loucka.eu.archive` and the daily summary tables actually used by the API (`archive_day_<metric>` for its allowlisted metrics; wind aliases and gust-direction joins must be taken from `api/src/db.ts`). Do not grant schema-wide access, DML, DDL, `GRANT OPTION`, or access to `loucka_reconstruction`. Permit metadata reads only as required by the API's `information_schema.COLUMNS` lookup. Confirm the API's source host from deployment configuration through the DBA's private channel; do not put an internal address in the public PR or issue.
+For issue #69, the proposed replacement is a dedicated principal, e.g. `'loucka_api_ro'@'<approved-api-source-host>'`, scoped to SELECT on `pocasi-loucka.eu.archive` and the 45 currently existing daily summary tables the API can address. The table list was derived from `api/src/metrics.ts`, `api/src/db.ts` and read-only `information_schema.TABLES` inspection. `windSpeed` maps to `archive_day_wind`; wind-direction and gust-direction queries also read their dedicated tables and gust direction joins `archive`. Do not grant schema-wide access, DML, DDL, `GRANT OPTION`, or access to `loucka_reconstruction`. `information_schema.COLUMNS` is used for metadata discovery and needs no explicit application-table grant. Confirm the API's source host from deployment configuration through the DBA's private channel; do not put an internal address in the public PR or issue.
 
 Administrator SQL template (placeholders intentionally require private operator substitution; no password is embedded):
 
 ```sql
 CREATE USER 'loucka_api_ro'@'<approved-api-source-host>' IDENTIFIED BY '<secret-from-approved-secret-manager>';
 GRANT SELECT ON `pocasi-loucka.eu`.`archive` TO 'loucka_api_ro'@'<approved-api-source-host>';
--- Repeat this table-scoped GRANT for the existing allowlisted daily tables referenced by api/src/db.ts.
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_ET` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_ET24` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_UV` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_altimeter` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_appTemp` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_barometer` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_cloudbase` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_dayET` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_dewpoint` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_extraHumid1` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_extraHumid2` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_extraTemp1` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_extraTemp2` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_heatindex` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_humidex` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_inDewpoint` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_inHumidity` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_inTemp` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_lightning_distance` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_lightning_disturber_count` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_lightning_noise_count` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_lightning_strike_count` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_luminosity` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_maxSolarRad` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_outEquiTemp` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_outHumidity` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_outTemp` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_pm25_1` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_pressure` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_radiation` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_rain` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_rainRate` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_soilTemp1` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_soilTemp2` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_soilTemp3` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_soilTemp4` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_soilTemp5` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_soilTemp6` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_wbgt` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_wind` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_windDir` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_windGust` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_windGustDir` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_windchill` TO 'loucka_api_ro'@'<approved-api-source-host>';
+GRANT SELECT ON `pocasi-loucka.eu`.`archive_day_windrun` TO 'loucka_api_ro'@'<approved-api-source-host>';
 SHOW GRANTS FOR 'loucka_api_ro'@'<approved-api-source-host>';
 ```
 
@@ -181,3 +225,6 @@ A separate redacted security issue was created as Loucka_weather #223 and issue 
 - `systemctl --failed`: 0 failed units. The archive sync timer is active/waiting; its most recent run exited successfully. Weather API, previews, Nginx and the camera collector were active at validation.
 - Final root `df -h`: 14 GiB size, 9.2 GiB used, 4.9 GiB available, 66%. Byte counters at final sample: 15,032,385,536 total, 9,827,516,416 used, 5,204,869,120 available. Journal use was 139 MiB. No audited database or data artifact was deleted.
 - SQLite quick check and ZIP/gzip integrity checks remain passed from the initial finalization run. No approved NAS/archive target became available; important artifacts remain local and must not be removed.
+
+
+The table-scoped API grant list above was validated read-only against the current schema: all 45 expected daily-summary tables exist. This inventory is point-in-time; repeat the allowlist/schema comparison before future API metric changes. No grant or API configuration was changed.
